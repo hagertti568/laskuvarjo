@@ -45,6 +45,12 @@ RADIO = {
     "vuori": (MASTER, "Tiukka laskeutumispaikka. Varokaa rinteitä."),
     "kierre": (MASTER, "Punokset kiertyivät. Potki kierre auki."),
     "suikale": (MASTER, "Päävarjo ei aukea. Katkaise päävarjo."),
+    "piilota": (SECOND, "Piilottakaa varjot."),
+    "kohde": (MASTER, "Edetkää radioasemalle. Varokaa vartijoita."),
+    "laite": (MASTER, "Laite toimii. Siirtykää noutopaikalle."),
+    "nouto": (("suo_fi_lj_diphone", 0.93), "Olemme tulossa. Laskeudumme pian."),
+    "halytys": (SECOND, "Teidät havaittiin. Juokse suojaan!"),
+    "kyydissa": (("suo_fi_lj_diphone", 0.93), "Kaikki kyydissä. Lähdemme."),
     "vara": (SECOND, "Varavarjo auki. Hyvin hoidettu."),
     "sivutuuli": (MASTER, "Kova sivutuuli. Varokaa laskeutumista."),
 }

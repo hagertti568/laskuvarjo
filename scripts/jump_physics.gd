@@ -77,6 +77,7 @@ class Controls:
 	var brake := 0.0
 	var run := false
 	var trick := false
+	var use := false
 
 	func _init(f := 0.0, t := 0.0, b := 0.0) -> void:
 		fwd = f

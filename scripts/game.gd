@@ -1,7 +1,7 @@
 extends Node3D
 ## Pelin kulku: valikko, matkustamo, hyppy, laskeutuminen ja arvio.
 
-enum State { MENU, CABIN, AIR, LANDED, DEBRIEF }
+enum State { MENU, CABIN, AIR, LANDED, GROUND, DEBRIEF }
 
 const RAMP_TIME := Intro.RAMP_TIME
 const GREEN_TIME := Intro.GREEN_TIME
@@ -49,6 +49,7 @@ var hazards := true             # varjon vaaratilanteet tehtävissä
 var _luck := RandomNumberGenerator.new()
 var _fault_told := false
 var _aad := false               # varalaukaisin avasi varavarjon
+var ground: GroundTask          # maatehtävä, jos tehtävässä on sellainen
 var _roll_ready := false        # F pohjassa: laskeudutaan kierähtäen
 var sound: Node
 var _team: Array[Dictionary] = []
@@ -141,6 +142,7 @@ func _ready() -> void:
 		if playing(): sound.thunder(distance))
 	menu.resume.connect(_unpause)
 	menu.restart.connect(func() -> void: start(mission_index, false))
+	menu.ground_retry.connect(retry_ground)
 	menu.to_menu.connect(open_menu)
 	menu.settings_opened.connect(_open_settings)
 	menu.settings_closed.connect(_close_settings)
@@ -164,11 +166,11 @@ func _ready() -> void:
 func _setup_input() -> void:
 	var keys := {
 		fwd = [KEY_W, KEY_UP], back = [KEY_S, KEY_DOWN], left = [KEY_A, KEY_LEFT], right = [KEY_D, KEY_RIGHT],
-		action = [KEY_SPACE], oxygen = [KEY_O], nvg = [KEY_N], cut = [KEY_C], time_warp = [KEY_T], pause = [KEY_ESCAPE, KEY_P],
+		action = [KEY_SPACE], oxygen = [KEY_O], nvg = [KEY_N], cut = [KEY_C], use = [KEY_E], time_warp = [KEY_T], pause = [KEY_ESCAPE, KEY_P],
 		run = [KEY_SHIFT], trick = [KEY_F], pose1 = [KEY_1, KEY_KP_1], pose2 = [KEY_2, KEY_KP_2], pose3 = [KEY_3, KEY_KP_3], pose4 = [KEY_4, KEY_KP_4],
 		view = [KEY_V], mute = [KEY_M], fullscreen = [KEY_F11],
 	}
-	var pads := {action = JOY_BUTTON_A, cut = JOY_BUTTON_B, run = JOY_BUTTON_LEFT_STICK, trick = JOY_BUTTON_LEFT_SHOULDER,
+	var pads := {action = JOY_BUTTON_A, cut = JOY_BUTTON_B, use = JOY_BUTTON_X, run = JOY_BUTTON_LEFT_STICK, trick = JOY_BUTTON_LEFT_SHOULDER,
 		pose1 = JOY_BUTTON_DPAD_DOWN, pose2 = JOY_BUTTON_DPAD_UP, pose3 = JOY_BUTTON_DPAD_LEFT, pose4 = JOY_BUTTON_DPAD_RIGHT, oxygen = JOY_BUTTON_X, nvg = JOY_BUTTON_Y, time_warp = JOY_BUTTON_RIGHT_SHOULDER, view = JOY_BUTTON_RIGHT_STICK, pause = JOY_BUTTON_START}
 	var axes := {fwd = [JOY_AXIS_LEFT_Y, -1.0], back = [JOY_AXIS_LEFT_Y, 1.0], left = [JOY_AXIS_LEFT_X, -1.0], right = [JOY_AXIS_LEFT_X, 1.0]}
 	for a in keys:
@@ -192,7 +194,7 @@ func _setup_input() -> void:
 # --- Tilat -----------------------------------------------------------------
 
 func playing() -> bool:
-	return state in [State.CABIN, State.AIR, State.LANDED]
+	return state in [State.CABIN, State.AIR, State.LANDED, State.GROUND]
 
 
 func open_menu() -> void:
@@ -201,8 +203,10 @@ func open_menu() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_nvg = false
 	hypoxia = 0.0
+	_clear_ground()
 	player.visible = false
 	chute.visible = false
+	_reserve.visible = false
 	_master.visible = false
 	for t in _team:
 		t.body.visible = false
@@ -252,7 +256,11 @@ func exit_point() -> Vector3:
 ## intro = false aloittaa suoraan penkiltä nousemisesta.
 func start(i: int, intro := true) -> void:
 	get_tree().paused = false
+	_clear_ground()
 	_prepare(i)
+	if mission.get("task", false):
+		ground = GroundTask.new(self)
+		add_child(ground)
 	sound.clear_radio()
 	if i == FreeJump.INDEX: FreeJump.save_options(save_path, free_options)
 	menu.clear()
@@ -353,6 +361,7 @@ func hint() -> String:
 		return "O: pue happinaamari heti"
 	if state == State.CABIN:
 		return "Välilyönti: juokse ja hyppää   F: hyppää voltilla   WASD ja Shift: juokse itse"
+	if state == State.GROUND: return ground.hint()
 	if state == State.LANDED and jumper.style == "juoksu" and jumper.vel.length() > 1.5:
 		return "W: juokse pidempään   S: pysähdy"
 	if state != State.AIR:
@@ -404,7 +413,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		_look_idle = 0.0
 	elif e.is_action_pressed("pause"):
 		pause()
-	elif e.is_action_pressed("oxygen"):
+	elif e.is_action_pressed("oxygen") and state != State.GROUND:
 		mask_on = not mask_on
 		player.has_mask = mask_on
 		sound.play("tick")
@@ -419,7 +428,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e.is_action_pressed("action"):
 		press_action()
 	elif e.is_action_pressed("cut"):
-		press_cut()
+		if state == State.GROUND: ground.crouched = not ground.crouched
+		else: press_cut()
 	elif e.is_action_pressed("trick"):
 		_trick_wait = TRICK_GRACE
 	else:
@@ -468,7 +478,7 @@ func press_action() -> void:
 	elif state == State.CABIN:
 		_auto_run = true
 	elif state == State.LANDED and _landed_time > 2.5 and not _at_sea():
-		_debrief()
+		_after_landing()
 	elif state == State.AIR and jumper.mode == JumpPhysics.Mode.FALL and _air_time > 1.6:
 		if JumpPhysics.steady(jumper): _open(false)
 		else:
@@ -532,6 +542,7 @@ func read_controls() -> JumpPhysics.Controls:
 	elif _space_free: c.brake = 1.0
 	c.run = Input.is_action_pressed("run")
 	c.trick = Input.is_action_pressed("trick")
+	c.use = Input.is_action_pressed("use")
 	return c
 
 
@@ -601,8 +612,10 @@ func _step(dt: float, c: JumpPhysics.Controls) -> void:
 			_keep_on_ground(jumper)
 			var floating: bool = _at_sea() and last_result.surface == "vesi" and not last_result.dead
 			if floating: world.send_boat(jumper.pos)
-			if _landed_time > (9.0 if floating else 6.0): _debrief()
-	_step_team(dt)
+			if _landed_time > (9.0 if floating else 6.0): _after_landing()
+		State.GROUND: ground.step(dt, c)
+	if ground and state == State.AIR and agl < 900.0: ground.idle(dt)
+	if state != State.GROUND: _step_team(dt)
 	_step_oxygen(dt)
 
 
@@ -842,7 +855,7 @@ func _land(surface: String) -> void:
 	if surface == "vesi":
 		world.splash(j.pos)
 		if _at_sea() and not dead: _radio("vene")
-	if not dead and surface == "maa": _radio("koossa")
+	if not dead and surface == "maa" and ground == null: _radio("koossa")
 	if dead: _landing_text = ["HYPPY EPÄONNISTUI" if mission.get("free", false) else "TEHTÄVÄ EPÄONNISTUI", "Osuit veteen liian kovaa." if surface == "vesi" else "Osuit maahan liian kovaa."]
 	elif surface == "puu": _landing_text = ["PUUHUN", "Jäit roikkumaan metsään. Etsi laskeutumiseen aukea."]
 	elif surface == "rinne": _landing_text = ["JYRKÄNTEELLE", "Osuit rinteeseen. Tähtää vuoren tasanteelle."]
@@ -860,7 +873,96 @@ func _land(surface: String) -> void:
 	say(("Vedessä" if surface == "vesi" else "Maassa") if not dead else "", Color(0.93, 0.9, 0.8), 2.0)
 
 
-func _debrief() -> void:
+# --- Maatehtävä ------------------------------------------------------------
+
+func _after_landing() -> void:
+	if ground == null or not GroundTask.possible(mission, last_result):
+		if ground and not last_result.dead: _landing_text[1] += " Radioasemalle oli liian pitkä matka, joten maatehtävä jäi tekemättä."
+		_debrief()
+		return
+	state = State.GROUND
+	_look = Vector2(_cam_heading, 0.0)
+	message_time = 0.0
+	aircraft.visible = false
+	ground.begin()
+
+
+func _clear_ground() -> void:
+	if ground == null: return
+	ground.queue_free()
+	ground = null
+	for b in [player, _team[0].body, _team[1].body, _team[2].body]: b.drop_parachute(false)
+	sound.rotor = false
+
+
+func pickup_helicopter() -> Helicopter:
+	return _planes[1]
+
+
+func hide_chutes() -> void:
+	chute.visible = false
+	_reserve.visible = false
+	for t in _team: t.chute.visible = false
+
+
+## Vartija sai hyppääjän kiinni: maatehtävää voi yrittää uudestaan ilman uutta hyppyä.
+func fail_ground() -> void:
+	_landing_text = ["JÄIT KIINNI", "Liiku kyykyssä kivien ja laatikoiden suojassa. Juoksu kuuluu kauas, joten säästä se pakenemiseen."]
+	_finish_task(true)
+
+
+func finish_ground() -> void:
+	var s := ground.score()
+	_landing_text = ["TEHTÄVÄ SUORITETTU", "Laite lähettää, ja koko ryhmä on kyydissä." + (" Kukaan ei huomannut teitä." if s.alarms == 0 else "")]
+	_finish_task(false)
+
+
+func _finish_task(failed: bool) -> void:
+	var s := ground.score()
+	last_result.task = s
+	var jump: int = last_score.accuracy + last_score.landing + last_score.stealth + last_score.opening
+	last_score.task = s.total
+	last_score.total = jump + s.total
+	sound.clear_radio()
+	_debrief(failed)
+
+
+func retry_ground() -> void:
+	menu.clear()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	state = State.GROUND
+	ground.retry()
+
+
+## Kamera maassa: olan takaa tai silmistä. Seinät ja kivet eivät jää väliin.
+func _view_ground(dt: float) -> void:
+	ground.view(dt)
+	_cam_heading = _look.x
+	var low := player.crouch
+	var p := deg_to_rad(_look.y - 8.0)
+	var h := deg_to_rad(_cam_heading)
+	var dir := Vector3(sin(h) * cos(p), sin(p), -cos(h) * cos(p))
+	cam.fov = lerpf(cam.fov, 74.0 if first_person else 64.0, 1.0 - exp(-dt * 6.0))
+	if first_person:
+		cam.position = player.eye_position()
+		cam.look_at(cam.position + dir, Vector3.UP)
+		return
+	if ground.leaving():
+		# Lähtö kuvataan ulkoa: kone nousee ja katoaa metsän yli
+		cam.position = Vector3(Outpost.PICKUP.x - 24.0, TerrainMath.ground(Outpost.PICKUP.x - 24.0, Outpost.PICKUP.z - 6.0) + 1.7, Outpost.PICKUP.z - 6.0)
+		cam.look_at(ground.helicopter_position() + Vector3.UP * 2.0, Vector3.UP)
+		return
+	var side := Vector3(cos(h), 0, sin(h))
+	var focus := jumper.pos + Vector3.UP * lerpf(0.72, 0.20, low) + side * 0.72
+	var back := -dir * 3.4
+	back *= maxf(0.12, ground.base.reach(focus, focus + back, 1.0) - 0.06)
+	var pos := focus + back
+	pos.y = maxf(pos.y, TerrainMath.ground(pos.x, pos.z) + 0.35)
+	cam.position = pos
+	cam.look_at(pos + dir, Vector3.UP)
+
+
+func _debrief(failed := false) -> void:
 	state = State.DEBRIEF
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if last_score.is_empty():
@@ -871,7 +973,7 @@ func _debrief() -> void:
 	if record:
 		best[mission.id] = last_score.total
 		_save_best()
-	menu.show_debrief(_landing_text[0], _landing_text[1], last_result, last_score, record)
+	menu.show_debrief(_landing_text[0], _landing_text[1], last_result, last_score, record, failed)
 
 
 func _finish_without_landing(title: String, text: String) -> void:
@@ -980,10 +1082,12 @@ func _update_view(dt: float) -> void:
 	match state:
 		State.MENU: _view_menu()
 		State.CABIN: _view_cabin(dt)
+		State.GROUND: _view_ground(dt)
 		_:
-			if jumper: _view_air(dt)
+			if ground and state == State.DEBRIEF and last_result.has("task"): pass   # kuva jää maatehtävän loppuun
+			elif jumper: _view_air(dt)
 			else: _view_cabin(dt)
-	if state != State.MENU:
+	if state != State.MENU and state != State.GROUND and not (ground and state == State.DEBRIEF and last_result.has("task")):
 		for t in _team: _view_team(t, dt)
 	world.follow(cam.position, dt)
 	var fall := jumper != null and jumper.mode == JumpPhysics.Mode.FALL
@@ -993,15 +1097,16 @@ func _update_view(dt: float) -> void:
 	world.env.tonemap_exposure = world.base_exposure * ((9.0 if mission.light == "night" else 1.5) if _nvg else 1.0)
 	aircraft.fill.visible = state == State.CABIN
 	world.set_light_shafts((state == State.CABIN and not (in_intro() and Intro.shot_index(_cabin_time) == 0)) or (jumper != null and _exit_view > 0.0))
-	_fx.visible = quality > 0 or _nvg or hypoxia > 0.01
+	_fx.visible = quality > 0 or _nvg or hypoxia > 0.01 or (ground != null and state == State.GROUND)
 	_fx.material.set_shader_parameter("nvg", 1.0 if _nvg else 0.0)
-	_fx.material.set_shader_parameter("blackout", hypoxia)
+	_fx.material.set_shader_parameter("blackout", maxf(hypoxia, ground.fade() if ground and state == State.GROUND else 0.0))
 	var near_plane := clampf(1.0 - cam.position.distance_to(_plane_pos) / 700.0, 0.0, 1.0)
 	var engine := near_plane * (0.35 if state == State.MENU else 0.75)
+	if ground and state == State.GROUND: engine = ground.engine()
 	if get_tree().paused: engine = 0.0
 	sound.set_levels(engine, clampf(air / 95.0, 0.0, 1.0) ** 1.4 if flying else (0.35 * aircraft.ramp_open if state == State.CABIN else 0.0),
 			0.22 if flying and not fall else 0.0, 0.6 + air / 90.0)
-	var out := state == State.AIR or state == State.LANDED
+	var out := state in [State.AIR, State.LANDED, State.GROUND]
 	var wind := JumpPhysics.wind_at(mission.wind, cam.position.y)
 	world.set_precip(cam.position, jumper.vel if jumper and state == State.AIR else Vector3.ZERO, wind, dt, out and _exit_view <= 1.2)
 	var breathing := mask_on and playing() and not get_tree().paused

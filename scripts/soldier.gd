@@ -18,6 +18,9 @@ const TOGGLE_UP := Vector3(0.265, 0.81, -0.24)
 const TOGGLE_DOWN := Vector3(0.26, 0.38, -0.36)
 const TOGGLE_RING := Vector3(0.225, 1.02, 0.02)
 
+## Mallin pinnat, jotka kuuluvat laskuvarjoon ja varusterepun kiinnitykseen
+const PARACHUTE := ["container", "ruck", "tape", "rope", "handle"]
+
 const POSES := {
 	stand = {arm = Vector3(-0.04, 0, 0.17), fore = Vector3(0.24, 0, -0.05), leg = Vector3(0.02, 0, 0.05), shin = Vector3(-0.05, 0, 0), foot = 0.03, spine = -0.03, hand = 1.35, grip = 0.35},
 	fall = {arm = Vector3(-0.10, 0, 1.75), fore = Vector3(0.10, 0, 1.30), leg = Vector3(-0.20, 0, 0.30), shin = Vector3(-0.90, 0, 0), foot = -0.6, spine = 0.20, hand = 0.2, grip = 0.10},
@@ -36,6 +39,7 @@ const POSES := {
 }
 
 var walk_speed := 0.0
+var crouch := 0.0               ## 0 = pystyssä, 1 = kyykyssä
 var _phase := 0.0
 var _stride := 0.0              # kävelyn voimakkuus 0..1, pehmennetty
 var _time := 0.0
@@ -58,6 +62,9 @@ var _floor_ruck: Node3D
 var _skeleton: Skeleton3D
 var _head_mesh: MeshInstance3D
 var _bones := {}               # luun numero -> nivel
+var _parachute_parts: Array = []   # [verkko, pinta, materiaali]
+var _uniform_parts: Array = []
+static var _hidden: StandardMaterial3D
 static var _meshes := {}
 static var _materials := {}
 
@@ -105,7 +112,10 @@ func _build_model() -> void:
 	_skeleton = root.find_children("*", "Skeleton3D", true, false)[0]
 	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 		for k in mi.mesh.get_surface_count():
-			mi.set_surface_override_material(k, _material(mi.mesh.surface_get_material(k).resource_name))
+			var id := mi.mesh.surface_get_material(k).resource_name
+			mi.set_surface_override_material(k, _material(id))
+			if id in PARACHUTE: _parachute_parts.append([mi, k, _material(id)])
+			if id == "uniform": _uniform_parts.append([mi, k, _material(id)])
 		mi.custom_aabb = AABB(Vector3(-1.2, -1.4, -1.2), Vector3(2.4, 2.8, 2.4))
 		if mi.name == "HeadMesh": _head_mesh = mi
 
@@ -302,9 +312,11 @@ func animate_walk(dt: float) -> void:
 		var lift := pow(maxf(0.0, cos(ph + 0.45)), 1.4)
 		var knee := 0.06 + (0.10 + lift * lerpf(0.85, 1.35, run)) * _stride
 		var push := maxf(0.0, sin(ph + PI * 0.92)) * maxf(0.0, -cos(ph)) * 0.55 * _stride
-		_turn(_legs[i], Vector3(hip + 0.02, 0, s * 0.045), k)
+		hip = hip * (1.0 - 0.25 * crouch) + 0.80 * crouch
+		knee += 1.25 * crouch
+		_turn(_legs[i], Vector3(hip + 0.02, 0, s * (0.045 + 0.10 * crouch)), k)
 		_turn(_shins[i], Vector3(-knee, 0, 0), k)
-		_turn(_feet[i], Vector3(clampf(knee - hip, -0.35, 0.45) * (1.0 - lift * 0.6) - push, -s * 0.08, 0), k)
+		_turn(_feet[i], Vector3(clampf(knee - hip, -0.35, 0.45 + 0.35 * crouch) * (1.0 - lift * 0.6) - push, -s * 0.08, 0), k)
 		# Käsi heilahtaa rauhallisesti vastakkaisen jalan tahdissa, kyynärpää hieman koukussa.
 		var arm_swing := -sin(ph) * lerpf(0.20, 0.42, run) * _stride
 		_turn(_arms[i], Vector3(stand.arm.x + arm_swing, 0, s * (0.17 + 0.008 * breath)), k)
@@ -313,7 +325,41 @@ func animate_walk(dt: float) -> void:
 		_grip(i, 0.35 + 0.3 * run, k)
 	# Yläkroppa kiertyy kevyesti lantiota vastaan.
 	var twist := sin(_phase) * 0.07 * _stride
-	_turn(_spine, Vector3(-0.03 - 0.05 * _stride - 0.14 * run + 0.008 * breath, twist, cos(_phase) * 0.015 * _stride + sin(_time * 0.5) * 0.010 * idle), k)
+	_turn(_spine, Vector3(-0.03 - 0.62 * crouch - 0.05 * _stride - 0.14 * run + 0.008 * breath, twist, cos(_phase) * 0.015 * _stride + sin(_time * 0.5) * 0.010 * idle), k)
+
+
+## Taskulamppu oikeassa kädessä vyötärön korkeudella. Kutsu animate_walk-kutsun jälkeen.
+func hold_torch(k: float) -> void:
+	_reach(1, Vector3(0.24, 0.09, -0.30), Vector3(0.6, -1.0, 0.3), k)
+	_grip(1, 0.9, k)
+
+
+## Molemmat kädet työssä edessä: varjon keräys tai laitteen kiinnitys.
+func work(t: float, k: float) -> void:
+	for i in 2:
+		var s := -1.0 if i == 0 else 1.0
+		_reach(i, Vector3(s * 0.14 + 0.05 * sin(t * 4.0 + i * 2.0), 0.24 + 0.07 * sin(t * 5.3 + i * 1.7), -0.42), Vector3(s, -1.0, 0.2), k)
+		_grip(i, 0.55 + 0.4 * sin(t * 6.0 + i), k)
+
+
+## Laskuvarjon reppu, varavarjo ja kantolaite pois. Vartijoilla niitä ei ole lainkaan.
+func drop_parachute(off := true) -> void:
+	crouch = 0.0
+	if _hidden == null:
+		_hidden = StandardMaterial3D.new()
+		_hidden.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		_hidden.albedo_color = Color(0, 0, 0, 0)
+	for k in _parachute_parts: k[0].set_surface_override_material(k[1], _hidden if off else k[2])
+
+
+## Vartija: tummempi maastopuku ilman hyppyvarusteita.
+func make_guard() -> void:
+	drop_parachute()
+	for k in _uniform_parts:
+		var m: StandardMaterial3D = k[2].duplicate()
+		m.albedo_texture = TextureKit.grime()
+		m.albedo_color = Color(0.17, 0.19, 0.22)
+		k[0].set_surface_override_material(k[1], m)
 
 
 ## Lantion korkeus maasta niin, että alempi jalka koskettaa lattiaa.

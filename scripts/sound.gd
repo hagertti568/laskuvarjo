@@ -18,6 +18,9 @@ const RADIO := {
 	veneet = "Kakkonen: Veneet näkyvissä. Kääntykää vastatuuleen.", vene = "Pelastusvene: Näemme teidät. Vene on tulossa.",
 	vuori = "Hyppymestari: Tiukka laskeutumispaikka. Varokaa rinteitä.",
 	kierre = "Hyppymestari: Punokset kiertyivät. Potki kierre auki.", suikale = "Hyppymestari: Päävarjo ei aukea. Katkaise päävarjo.",
+	piilota = "Kakkonen: Piilottakaa varjot.", kohde = "Hyppymestari: Edetkää radioasemalle. Varokaa vartijoita.",
+	laite = "Hyppymestari: Laite toimii. Siirtykää noutopaikalle.", nouto = "Helikopteri: Olemme tulossa. Laskeudumme pian.",
+	halytys = "Kakkonen: Teidät havaittiin. Juokse suojaan!", kyydissa = "Helikopteri: Kaikki kyydissä. Lähdemme.",
 	vara = "Kakkonen: Varavarjo auki. Hyvin hoidettu.",
 	sivutuuli = "Hyppymestari: Kova sivutuuli. Varokaa laskeutumista.",
 }
@@ -68,6 +71,8 @@ func _ready() -> void:
 	_shot("beep", _tone(0.6, func(t: float) -> float: return sin(t * TAU * 2650.0) * 0.4 * float(fmod(t, 0.2) < 0.11)))
 	_shot("tick", _tone(0.05, func(t: float) -> float: return sin(t * TAU * 900.0) * 0.3 * (1.0 - t / 0.05)))
 	_shot("open", _burst(1.1, 0.30, 3.0, 0.9))
+	_shot("step", _burst(0.12, 0.10, 30.0, 0.22))
+	_shot("step_run", _burst(0.16, 0.14, 24.0, 0.5))
 	_shot("cut", _burst(0.35, 0.60, 12.0, 1.2))
 	_shot("flap", _burst(1.6, 0.18, 1.6, 1.0))
 	_shot("collapse", _burst(1.5, 0.12, 2.4, 0.5))

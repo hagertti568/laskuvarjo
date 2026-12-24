@@ -10,6 +10,7 @@ signal settings_opened
 signal settings_closed
 signal volume_changed(id: String, value: float)
 signal quality_changed(level: int)
+signal ground_retry
 signal hazards_changed(on: bool)
 signal volume_released(id: String)
 signal free_opened
@@ -29,9 +30,10 @@ const LANDINGS := {seis = "pystyssä, ", juoksu = "juosten, ", kierahdys = "kier
 const KEYS := [
 	["WASD / nuolet", "Kävely, asennon ja varjon ohjaus"],
 	["Välilyönti", "Hyppy rampilta, varjon avaus, loppuveto"],
-	["Shift", "Juoksu koneessa"],
+	["Shift", "Juoksu"],
 	["F + WASD", "Voltit ja rollaus, maassa kierähdys"],
-	["C", "Viallisen päävarjon katkaisu"],
+	["C", "Viallisen varjon katkaisu, maassa kyykky"],
+	["E", "Maatehtävän teot: pidä pohjassa"],
 	["1, 2, 3, 4", "Vatsa, selkä, pää alas, istuma"],
 	["Hiiri, V", "Kameran kääntö, ensimmäinen persoona"],
 	["O, N", "Happinaamari, pimeänäkölaite"],
@@ -127,15 +129,15 @@ func _button(parent: Control, text: String, action: Callable, primary := false) 
 func show_main(best: Dictionary, weather := "") -> void:
 	var box := _new_page(0.80, 640.0)
 	box.position = Vector2(56, 26)
-	box.add_theme_constant_override("separation", 7)
+	box.add_theme_constant_override("separation", 5)
 	box.custom_minimum_size.x = 528
-	_label(box, "LASKUVARJO", 78, SAND, _stencil).add_theme_constant_override("line_spacing", -10)
+	_label(box, "LASKUVARJO", 70, SAND, _stencil).add_theme_constant_override("line_spacing", -10)
 	_label(box, "HALO- ja HAHO-hyppyjä perärampilta", 25, ORANGE, _bold)
 	var brief := Label.new()
 	for i in Missions.LIST.size():
 		var m := Missions.LIST[i]
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(528, 46)
+		b.custom_minimum_size = Vector2(528, 40)
 		b.add_theme_stylebox_override("normal", _style(Color(0.15, 0.17, 0.115, 0.95)))
 		b.add_theme_stylebox_override("hover", _style(Color(0.21, 0.235, 0.155, 0.98), ORANGE))
 		b.add_theme_stylebox_override("pressed", _style(Color(0.11, 0.12, 0.08, 1), ORANGE))
@@ -157,7 +159,7 @@ func show_main(best: Dictionary, weather := "") -> void:
 		_label(row, "Paras %d" % points if points > 0 else "Ei vielä hypätty", 19, ORANGE if points > 0 else Color(SAND, 0.6))
 		if i == 0: b.grab_focus.call_deferred()
 	brief.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	brief.custom_minimum_size = Vector2(528, 54)
+	brief.custom_minimum_size = Vector2(528, 46)
 	brief.add_theme_font_size_override("font_size", 20)
 	brief.add_theme_color_override("font_color", SAND)
 	brief.text = Missions.LIST[0].brief
@@ -171,8 +173,8 @@ func show_main(best: Dictionary, weather := "") -> void:
 	grid.add_theme_constant_override("v_separation", 0)
 	box.add_child(grid)
 	for k in KEYS:
-		_label(grid, k[0], 19, ORANGE, _bold)
-		_label(grid, k[1], 19, Color(SAND, 0.85))
+		_label(grid, k[0], 18, ORANGE, _bold)
+		_label(grid, k[1], 18, Color(SAND, 0.85))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	_page.add_child(row)
@@ -260,7 +262,7 @@ func _center(box: VBoxContainer, width: float) -> void:
 func show_pause() -> void:
 	var box := _new_page(0.72)
 	_label(box, "TAUKO", 64, SAND, _stencil).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_button(box, "Jatka hyppyä", func() -> void: resume.emit(), true).grab_focus()
+	_button(box, "Jatka", func() -> void: resume.emit(), true).grab_focus()
 	_button(box, "Asetukset", func() -> void: settings_opened.emit())
 	_button(box, "Aloita tehtävä alusta", func() -> void: restart.emit())
 	_button(box, "Päävalikko", func() -> void: to_menu.emit())
@@ -331,16 +333,20 @@ func show_settings(volumes: Dictionary, quality := 1, hazards := true) -> void:
 	_back = func() -> void: settings_closed.emit()
 
 
-func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, record: bool) -> void:
+func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, record: bool, retry := false) -> void:
 	var box := _new_page(0.66)
 	_label(box, title, 60, SAND, _stencil).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var d := _label(box, detail, 24, Color(SAND, 0.85))
 	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if not r.is_empty():
-		for k in [["Tarkkuus", "%d m maalista" % r.dist, s.get("accuracy", 0), 500], ["Laskeutuminen", LANDINGS.get(r.get("style", ""), "") + "vajoama %.1f m/s" % r.sink, s.get("landing", 0), 200],
+		var rows := [["Tarkkuus", "%d m maalista" % r.dist, s.get("accuracy", 0), 500], ["Laskeutuminen", LANDINGS.get(r.get("style", ""), "") + "vajoama %.1f m/s" % r.sink, s.get("landing", 0), 200],
 				["Näkymättömyys", "havaittu" if r.detected >= 1.0 else ("tutka näki hetken" if r.detected > 0.0 else "ei havaintoja"), s.get("stealth", 0), 200],
-				["Varjon avaus", ("varavarjo, hyvin hoidettu" if r.get("handled", false) else "varavarjo") if r.reserve else "%d m maasta" % (roundi(r.open_agl / 10.0) * 10), s.get("opening", 0), 100]]:
+				["Varjon avaus", ("varavarjo, hyvin hoidettu" if r.get("handled", false) else "varavarjo") if r.reserve else "%d m maasta" % (roundi(r.open_agl / 10.0) * 10), s.get("opening", 0), 100]]
+		if r.has("task"):
+			var t: Dictionary = r.task
+			rows.append(["Maatehtävä", ("%d min %02d s, " % [int(t.time) / 60, int(t.time) % 60] if t.done else ("laite kiinni, " if t.device > 0 else "")) + ("ei hälytyksiä" if t.alarms == 0 else "hälytyksiä %d" % t.alarms), t.total, 500])
+		for k in rows:
 			if s.is_empty() and k[0] == "Näkymättömyys": continue
 			var row := HBoxContainer.new()
 			box.add_child(row)
@@ -359,6 +365,7 @@ func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, r
 			bar.add_theme_stylebox_override("fill", _style(ORANGE, Color.TRANSPARENT, 0))
 			box.add_child(bar)
 		if not s.is_empty(): _total(box, s.total, record)
+	if retry: _button(box, "Yritä maatehtävää uudestaan", func() -> void: ground_retry.emit(), true).grab_focus.call_deferred()
 	var row2 := HBoxContainer.new()
 	row2.add_theme_constant_override("separation", 14)
 	box.add_child(row2)

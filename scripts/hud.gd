@@ -65,6 +65,10 @@ func _draw() -> void:
 		_draw_intro()
 		_draw_message()
 		return
+	if game.state == game.State.GROUND:
+		_draw_ground()
+		_draw_message()
+		return
 	if game.state == game.State.CABIN:
 		_draw_cabin()
 	else:
@@ -123,13 +127,15 @@ func _draw_compass() -> void:
 			_text(Vector2(x, 54), names[a], 24, SAND, bold, HORIZONTAL_ALIGNMENT_CENTER)
 		else:
 			draw_line(Vector2(x, 30), Vector2(x, 42), DIM, 2.0)
-	var to_dz := Vector3(-game.jumper.pos.x, 0, -game.jumper.pos.z)
+	var on_task: bool = game.state == game.State.GROUND
+	var to_dz: Vector3 = (game.ground.goal() if on_task else Vector3.ZERO) - game.jumper.pos
+	to_dz.y = 0.0
 	var d2 := clampf(JumpPhysics.angle_diff(JumpPhysics.heading_of(to_dz), h), -59, 59)
 	var mx := size.x * 0.5 + d2 / 60.0 * w * 0.5
 	draw_colored_polygon(PackedVector2Array([Vector2(mx - 11, 82), Vector2(mx + 11, 82), Vector2(mx, 64)]), ORANGE)
 	var dist := to_dz.length()
 	draw_rect(Rect2(mx - 66, 86, 132, 30), Color(PANEL, 0.5))
-	_text(Vector2(mx, 108), "Maali " + ("%.1f km" % (dist / 1000.0) if dist > 1500 else "%d m" % dist), 23, ORANGE, bold, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(Vector2(mx, 108), ("Kohde " if on_task else "Maali ") + ("%.1f km" % (dist / 1000.0) if dist > 1500 else "%d m" % dist), 23, ORANGE, bold, HORIZONTAL_ALIGNMENT_CENTER)
 	draw_line(Vector2(size.x * 0.5, 22), Vector2(size.x * 0.5, 68), SAND, 2.0)
 
 
@@ -175,6 +181,52 @@ func _draw_numbers(p: Vector2) -> void:
 	var d := Vector2.from_angle(a)
 	draw_line(c - d * 13, c + d * 6, ORANGE, 3.0, true)
 	draw_colored_polygon(PackedVector2Array([c + d * 15, c + d * 3 + d.orthogonal() * 7, c + d * 3 - d.orthogonal() * 7]), ORANGE)
+
+
+## Maatehtävän näkymä: tavoite, vartijoiden huomio ja lähialueen kartta.
+func _draw_ground() -> void:
+	var t: GroundTask = game.ground
+	if t.phase == GroundTask.Phase.DONE: return
+	_draw_compass()
+	var w := bold.get_string_size(t.title(), HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x + 36
+	draw_rect(Rect2(24, 24, w, 46), PANEL)
+	_text(Vector2(42, 56), t.title(), 26, ORANGE, bold)
+	_bar(Vector2(24, 80), "Vartijoiden epäily", t.danger, RED if t.danger > 0.6 else ORANGE, "Hälytys" if t.chased() else ("Epäilee" if t.danger > 0.45 else ("Kyykyssä" if t.crouched else "Rauhallista")))
+	if t.busy != "":
+		var c := size * Vector2(0.5, 0.64)
+		draw_rect(Rect2(c + Vector2(-170, -34), Vector2(340, 62)), PANEL)
+		_text(c + Vector2(0, -8), t.busy, 24, SAND, bold, HORIZONTAL_ALIGNMENT_CENTER)
+		draw_rect(Rect2(c + Vector2(-150, 6), Vector2(300, 10)), Color(1, 1, 1, 0.14))
+		draw_rect(Rect2(c + Vector2(-150, 6), Vector2(300 * t.progress, 10)), GREEN)
+	_draw_task_map(Rect2(size.x - 310, size.y - 330, 280, 280), t)
+
+
+func _draw_task_map(r: Rect2, t: GroundTask) -> void:
+	var me: Vector3 = game.jumper.pos
+	var span := clampf(Vector2(me.x - t.goal().x, me.z - t.goal().z).length() * 1.9, 90.0, 900.0)
+	var mid := (me + t.goal()) * 0.5
+	var px := func(p: Vector3) -> Vector2: return r.position + (Vector2(p.x - mid.x, p.z - mid.z) / span + Vector2(0.5, 0.5)) * r.size
+	draw_rect(r.grow(6), Color(0.055, 0.065, 0.045, 0.9))
+	draw_rect(r, Color(0.13, 0.16, 0.11))
+	for b in t.base.blocks:
+		var q: Rect2 = b[0]
+		var a: Vector2 = px.call(Vector3(q.position.x, 0, q.position.y))
+		var e: Vector2 = px.call(Vector3(q.end.x, 0, q.end.y))
+		var box := Rect2(a, (e - a).max(Vector2(2, 2))).intersection(r)
+		if box.has_area(): draw_rect(box, Color(0.46, 0.47, 0.38) if b[1] > 0.1 else Color(0.32, 0.33, 0.27))
+	for g in t.base.guards:
+		var c: Vector2 = px.call(g.pos)
+		if not r.grow(-6).has_point(c): continue
+		var f := Vector2.from_angle(deg_to_rad(g.yaw) - PI * 0.5)
+		var far: float = minf(GroundTask.VIEW * (GroundTask.LOW_VIEW if t.crouched else 1.0) / span * r.size.x, 60.0)
+		draw_colored_polygon(PackedVector2Array([c, c + f.rotated(-0.7) * far, c + f * far * 1.1, c + f.rotated(0.7) * far]), Color(1.0, 0.45, 0.25, 0.22))
+		draw_circle(c, 5.0, RED if g.state == "jahti" else ORANGE)
+	var goal: Vector2 = px.call(t.goal())
+	draw_line(goal + Vector2(-8, -8), goal + Vector2(8, 8), GREEN, 4.0, true)
+	draw_line(goal + Vector2(8, -8), goal + Vector2(-8, 8), GREEN, 4.0, true)
+	var c2: Vector2 = px.call(me)
+	var f2 := Vector2.from_angle(deg_to_rad(game.view_heading()) - PI * 0.5)
+	draw_colored_polygon(PackedVector2Array([c2 + f2 * 13, c2 - f2 * 8 + f2.orthogonal() * 8, c2 - f2 * 8 - f2.orthogonal() * 8]), Color.WHITE)
 
 
 func _draw_map(r: Rect2) -> void:

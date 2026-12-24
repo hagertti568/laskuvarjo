@@ -644,7 +644,7 @@ func _build_site(m: Dictionary, l: Dictionary, radars: Array) -> void:
 	panel.emission_enabled = true
 	panel.emission = Color(1.0, 0.28, 0.03)
 	panel.emission_energy_multiplier = 0.35 if l.night < 0.5 else 0.9
-	_build_smoke(m, y)
+	if not m.get("task", false): _build_smoke(m, y)
 	if m.get("sea", false):
 		_build_sea_site(m, panel)
 		return
@@ -662,7 +662,7 @@ func _build_site(m: Dictionary, l: Dictionary, radars: Array) -> void:
 	var canvas_mat := MeshKit.camo_mat(1.1)
 	var black := MeshKit.mat(Color(0.03, 0.03, 0.03), 0.9)
 	var glass := MeshKit.mat(Color(0.03, 0.04, 0.05), 0.1, 0.5)
-	for i in (0 if tight else 2):
+	for i in (0 if tight or m.get("task", false) else 2):
 		var tr := _on_ground(_site, 78.0 + i * 13.0, -52.0 + i * 5.0, 25.0)
 		MeshKit.box(tr, Vector3(2.4, 0.35, 7.2), black, Vector3(0, 0.85, 0))
 		MeshKit.box(tr, Vector3(2.4, 1.7, 1.9), green, Vector3(0, 1.85, -2.6))
@@ -671,7 +671,7 @@ func _build_site(m: Dictionary, l: Dictionary, radars: Array) -> void:
 		for w in [-2.5, 1.2, 2.6]:
 			for s in [-1.0, 1.0]:
 				MeshKit.cylinder(tr, 0.55, 0.55, 0.35, black, Vector3(s * 1.1, 0.55, w), Vector3(0, 0, 90))
-	for i in 3:
+	for i in (0 if m.get("task", false) else 3):
 		var tent := _on_ground(_site, 70.0 + i * 11.0, -84.0 + i * 3.0, 12.0)
 		if tight: tent.position = Vector3(16.0 + i * 10.0, y, -44.0 + i * 8.0)
 		var prism := PrismMesh.new()

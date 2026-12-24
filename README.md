@@ -19,22 +19,25 @@ Sotilaallinen laskuvarjopeli Godotilla. Hypyt lähtevät C-130-tyyppisen kuljetu
 | Vesihyppy: Veneiden luo | 3 000 m | Laskeutuminen mereen poijujen keskelle, vene noutaa hyppääjän |
 | Helikopteri: Iltahyppy | 3 500 m | Hyppy helikopterin rampilta auringonlaskussa |
 | Vuoristo: Kapea tasanne | 4 000 m | Pieni laskeutumispaikka 1 700 metrin korkeudella jyrkkien rinteiden välissä |
+| Maatehtävä: Hiljainen vieras | 4 000 m | Yöhyppy vartioidun radioaseman lähelle, hiipiminen kohteelle ja nouto helikopterilla |
 
 Tehtävä alkaa lyhyellä alkukohtauksella ruumassa. Ohjaus siirtyy sinulle, kun hahmo on noussut penkiltä ja vihreä valo palaa. **Välilyönti** ohittaa kohtauksen.
 
-Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 100.
+Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 100. Maatehtävästä saa lisäksi enintään 500.
 
 ## Ohjaus
 
 | Näppäin | Toiminto |
 | --- | --- |
 | WASD tai nuolet | Kävely koneessa, asento vapaapudotuksessa, varjon ohjaus |
-| Shift | Juoksu koneessa |
+| Shift | Juoksu koneessa ja maassa |
 | Välilyönti | Hyppy rampilta, varjon avaus, loppuveto ennen maata |
 | F + W tai S | Voltti eteen tai taakse, rampilta tai vapaapudotuksessa. Pohjassa pyörii niin kauan kuin haluat |
 | F + A tai D | Rollaus vasemmalle tai oikealle. Voltin ja rollauksen voi yhdistää |
 | C | Viallisen päävarjon katkaisu. Sen jälkeen välilyönti avaa varavarjon |
 | F pohjassa maahan tullessa | Kierähdys |
+| C maassa | Kyykky päälle ja pois |
+| E pohjassa | Maatehtävän teot: varjon piilotus ja laitteen kiinnitys |
 | 1, 2, 3, 4 | Asento: vatsallaan, selällään, pää alaspäin, istuen |
 | Hiiri | Kameran kääntö |
 | V | Ensimmäinen tai kolmas persoona |
@@ -54,6 +57,16 @@ Tehtävissä päävarjo pettää joskus koulutushyppyä lukuun ottamatta. Vaarat
 
 Aloita loppuveto noin neljässä metrissä. Hyvän loppuvedon jälkeen hyppääjä juoksee vauhdin pois: W jatkaa juoksua ja S pysäyttää. Kovassa vauhdissa kierähdys (F) pelastaa laskun, muuten hyppääjä kaatuu.
 
+## Maatehtävä
+
+Tehtävä **Hiljainen vieras** jatkuu laskeutumisen jälkeen, kunhan laskeudut alle 700 metrin päähän maalista:
+
+1. Kävele varjon luo ja piilota se (E).
+2. Hiivi aidatulle radioasemalle ja kiinnitä paikannuslaite kontin seinään (E). Aukot ovat aidan länsi-, etelä- ja itäsivulla.
+3. Siirry noutopaikalle, odota helikopteria ja juokse perärampille.
+
+Vartijat näkevät eteensä lampun suuntaan, ja kartta näyttää heidän näkökenttänsä. Kyykyssä sinut näkee vain läheltä, ja kivet, laatikot ja säkit peittävät kokonaan. Juoksu kuuluu kauas. Hälytyksestä pääsee eroon juoksemalla pois näkyvistä. Jos jäät kiinni, maatehtävää voi yrittää uudestaan ilman uutta hyppyä.
+
 ## Vapaa hyppy ja sää
 
 Päävalikon **Vapaa hyppy** on hyppy ilman tehtävää ja pisteitä. Valitse korkeus (2 000, 4 000, 6 000 tai 9 000 m), kuljetuskone tai helikopteri, paikka, sää ja vuorokaudenaika. Lisäksi voit valita, aukeaako varjo normaalisti. Säät ovat selkeä, pilvinen, sivutuuli, lumisade ja ukkonen.
@@ -67,6 +80,8 @@ Tehtäviin voi vaihtaa sään päävalikon oikean alakulman napista **Tehtävien
 - `scripts/free_jump.gd`: vapaan hypyn korkeudet ja paikat.
 - `scripts/jump_physics.gd`: vapaapudotuksen ja varjon fysiikka sekä pisteet.
 - `scripts/game.gd`: pelin kulku, kamera ja ryhmän muut hyppääjät.
+- `scripts/ground_task.gd`: maatehtävän kulku, vartijoiden aistit ja nouto. Vaikeutta säätävät tiedoston alun luvut.
+- `scripts/outpost.gd`: radioasema, esteet ja vartijoiden reitit.
 - `scripts/intro.gd`: alkukohtauksen ajoitus, kuvakulmat, istumapaikat ja käsimerkit.
 - `scripts/aircraft.gd`, `helicopter.gd`, `soldier.gd`, `parachute.gd`: koneet, hyppääjät ja varjo. Liikkeet lasketaan koodissa.
 - `tools/build_cabin.py`: ruuman istuimet, kuorma, putket ja muut varusteet. Skripti rakentaa mallin `models/cabin.glb` ja laskee siihen valot valmiiksi.

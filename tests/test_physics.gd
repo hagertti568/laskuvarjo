@@ -72,12 +72,13 @@ func _play_all() -> void:
 	await process_frame
 	game.set_process(false)
 	game.hazards = false
-	for i in MissionData.LIST.size():
+	for i in MissionData.LIST.size() - 1:
 		_play(game, i)
 	_jump_with_flip(game)
 	_play_free(game)
 	_play_faults(game)
 	_landings()
+	_play_task(game)
 	# Avaamatta jättäminen: varalaukaisin pelastaa.
 	game.start(0)
 	_fly(game, false)
@@ -173,6 +174,69 @@ func _play_faults(game: Node3D) -> void:
 	check(not Physics.cut_away(j), "ehjää varjoa ei voi katkaista")
 
 
+## Maatehtävä alusta loppuun: varjo piiloon, aukosta sisään suojan taakse, laite kiinni ja noutoon. Sitten kiinnijääminen.
+func _play_task(game: Node3D) -> void:
+	var i := MissionData.LIST.size() - 1
+	game.start(i)
+	_fly(game, true, true)
+	var task: Node3D = game.ground
+	check(game.state == game.State.GROUND and task.phase == GroundTask.Phase.HIDE, "maatehtävä alkaa laskeutumisen jälkeen")
+	_walk_to(game, task.goal(), 1.0)
+	_hold(game, 4.0)
+	check(task.phase == GroundTask.Phase.SNEAK and not game.chute.visible, "varjo piilossa")
+	task.crouched = true
+	_walk_to(game, Vector3(131, 0, -89), 0.8)
+	# Odotetaan suojassa, kunnes lähin vartija on kääntänyt selkänsä
+	for k in 3000:
+		if task.base.guards[0].next == 0 and task.base.guards[0].timer <= 0.0: break
+		game.advance(1.0 / 30.0, Physics.Controls.new())
+	_walk_to(game, Vector3(131, 0, -92.2), 0.6)
+	_walk_to(game, Vector3(134, 0, -95), 0.6)
+	_walk_to(game, task.goal(), 0.8)
+	_hold(game, 4.5)
+	check(task.phase == GroundTask.Phase.LEAVE, "laite kiinni, epäily %.2f, hälytyksiä %d" % [task.danger, task.alarms])
+	for p in [Vector3(134, 0, -95), Vector3(131, 0, -92.2), Vector3(135, 0, -75), Vector3(195, 0, 15)]: _walk_to(game, p, 1.0)
+	for k in 1500:
+		if task._landed(): break
+		game.advance(1.0 / 30.0, Physics.Controls.new())
+	task.view(0.0)
+	for z in [13.0, 8.5]: _walk_to(game, task._heli.transform * Vector3(0, 0, z), 0.8, true)
+	for k in 600: if game.playing(): game.advance(1.0 / 30.0, Physics.Controls.new())
+	var s: Dictionary = game.last_result.get("task", {})
+	check(game.state == game.State.DEBRIEF and s.get("done", false), "nouto helikopterilla: %s" % s)
+	game.start(i)
+	_fly(game, true, true)
+	task = game.ground
+	_hold(game, 4.0)
+	for k in 6000:
+		if not game.playing(): break
+		game._look.x = Physics.heading_of(task.base.guards[1].pos - game.jumper.pos)
+		game._cam_heading = game._look.x
+		game.advance(1.0 / 30.0, Physics.Controls.new(1.0))
+	check(game.state == game.State.DEBRIEF and not game.last_result.task.done and task.alarms > 0, "vartija ottaa kiinni")
+	game.retry_ground()
+	check(game.state == game.State.GROUND and task.phase == GroundTask.Phase.SNEAK and task.danger == 0.0, "maatehtävän voi yrittää uudestaan")
+	game.open_menu()
+	check(game.ground == null, "maatehtävä siivotaan pois")
+
+
+func _walk_to(game: Node3D, p: Vector3, near: float, run := false) -> void:
+	for k in 9000:
+		var d: Vector3 = p - game.jumper.pos
+		if Vector2(d.x, d.z).length() < near or game.state != game.State.GROUND: return
+		game._look.x = Physics.heading_of(d)
+		game._cam_heading = game._look.x
+		var c := Physics.Controls.new(1.0)
+		c.run = run
+		game.advance(1.0 / 30.0, c)
+
+
+func _hold(game: Node3D, seconds: float) -> void:
+	var c := Physics.Controls.new()
+	c.use = true
+	for k in int(seconds * 30.0): if game.state == game.State.GROUND: game.advance(1.0 / 30.0, c)
+
+
 ## Laskeutumistavat vauhdin ja vajoaman mukaan.
 func _landings() -> void:
 	for k in [[1.0, 6.0, false, "juoksu"], [1.0, 0.5, false, "seis"], [4.2, 14.0, false, "kaatuu"], [7.5, 6.0, true, "kierahdys"], [20.0, 3.0, true, "kuollut"]]:
@@ -197,9 +261,9 @@ func _play(game: Node3D, i: int) -> void:
 	check(s.total > 700, "%s: hyvä hyppy antaa %d pistettä" % [game.mission.name, s.total])
 
 
-func _fly(game: Node3D, open: bool) -> void:
+func _fly(game: Node3D, open: bool, to_ground := false) -> void:
 	for k in 90000:
-		if not game.playing(): return
+		if not game.playing() or (to_ground and game.state == game.State.GROUND): return
 		var c := Physics.Controls.new()
 		if game.state == game.State.CABIN and game.signal_state == 2: game.press_action()
 		elif game.state == game.State.AIR:
