@@ -19,7 +19,7 @@ const ROUTES := [
 	[Vector2(1, -14), Vector2(14.5, -14), Vector2(14.5, -2), Vector2(1, -2)],
 ]
 
-var blocks: Array = []          ## [Rect2, korkeus] maailman koordinaateissa
+var blocks: Array = []          ## [Rect2, korkeus, maan korkeus] maailman koordinaateissa
 var guards: Array[Dictionary] = []
 var spot := Vector3.ZERO        ## Valonheittimen osuma maassa
 var device: MeshInstance3D
@@ -45,13 +45,15 @@ func reset() -> void:
 	device.visible = false
 	for g in guards:
 		var p: Vector2 = ROUTES[g.id][0]
-		g.merge({pos = position + Vector3(p.x, 0, p.y), next = 1, state = "kierto", alert = 0.0, seen_at = Vector3.ZERO, timer = 1.0, look = 0.0, yaw = 0.0, speed = 0.0, blind = 0.0}, true)
+		g.merge({pos = position + Vector3(p.x, 0, p.y), next = 1, state = "kierto", alert = 0.0, seen_at = Vector3.ZERO, timer = 1.0, look = 0.0, yaw = 0.0, speed = 0.0, blind = 0.0,
+			health = 1.0, fall = 0.0, aim = 0.0, shot = 0.0, found = false}, true)
+		g.torch.visible = true
 
 
 # --- Esteet ----------------------------------------------------------------
 
 func _block(x: float, z: float, w: float, d: float, h: float) -> void:
-	blocks.append([Rect2(position.x + x - w * 0.5, position.z + z - d * 0.5, w, d), h])
+	blocks.append([Rect2(position.x + x - w * 0.5, position.z + z - d * 0.5, w, d), h, TerrainMath.ground(position.x + x, position.z + z)])
 
 
 ## Työntää liikkujan ulos esteistä.
@@ -92,6 +94,40 @@ func reach(a: Vector3, b: Vector3, height: float) -> float:
 			t0 = maxf(t0, minf(u, v))
 			t1 = minf(t1, maxf(u, v))
 		if t0 <= t1: best = minf(best, t0)
+	return best
+
+
+## Luodin matka esteeseen tai maahan. Aidat, masto ja tornin jalat (korkeus 0) eivät pysäytä.
+func ray(from: Vector3, dir: Vector3, length: float) -> float:
+	var best := length
+	for k in blocks:
+		if k[1] <= 0.0: continue
+		var r: Rect2 = k[0]
+		var box := AABB(Vector3(r.position.x, k[2] - 1.0, r.position.y), Vector3(r.size.x, k[1] + 1.0, r.size.y))
+		if box.has_point(from): continue
+		var hit: Variant = box.intersects_ray(from, dir)
+		if hit != null: best = minf(best, from.distance_to(hit))
+	var t := 0.0
+	while t < best:
+		var p := from + dir * t
+		if p.y < TerrainMath.ground(p.x, p.z): return t
+		t += 0.5 + t * 0.02
+	return best
+
+
+## Lähin vartija, johon säde osuu ennen matkaa length: {guard, distance, head}. Tyhjä, jos ohi.
+func hit_guard(from: Vector3, dir: Vector3, length: float) -> Dictionary:
+	var best := {}
+	var flat := Vector2(dir.x, dir.z)
+	for g in guards:
+		if g.state == "maassa": continue
+		var to := Vector2(g.pos.x - from.x, g.pos.z - from.z)
+		var t := to.dot(flat) / maxf(flat.length_squared(), 0.0001)
+		if t <= 0.0 or t > best.get("distance", length): continue
+		if (to - flat * t).length() > 0.27: continue
+		var y := from.y + dir.y * t - TerrainMath.ground(g.pos.x, g.pos.z)
+		if y < 0.0 or y > 1.80: continue
+		best = {guard = g, distance = t, head = y > 1.50}
 	return best
 
 
@@ -264,10 +300,8 @@ func _add_guard(i: int) -> void:
 	torch.light_energy = 5.0
 	torch.light_color = Color(1.0, 0.93, 0.78)
 	body.add_child(torch)
-	torch.position = Vector3(0.24, 0.12, -0.42)
+	torch.position = Vector3(0.10, 0.25, -0.75)
 	torch.rotation_degrees = Vector3(-7, 0, 0)
-	MeshKit.cylinder(body, 0.025, 0.032, 0.20, MeshKit.mat(Color(0.05, 0.05, 0.05)), Vector3(0.24, 0.12, -0.34), Vector3(-90, 0, 0))
-	MeshKit.sphere(body, 0.026, MeshKit.glow_mat(Color(1.0, 0.95, 0.8), 8.0), Vector3(0.24, 0.12, -0.44))
 	var mark := Label3D.new()
 	mark.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	mark.no_depth_test = true
@@ -295,9 +329,28 @@ func view(dt: float) -> void:
 		var b: Soldier = g.body
 		b.walk_speed = g.speed
 		b.animate_walk(dt)
-		b.hold_torch(1.0)
+		if g.state == "maassa":
+			_lie_down(g, dt)
+			continue
+		g.aim = move_toward(g.aim, 1.0 if g.state == "jahti" and g.speed < 1.0 else (0.45 if g.state != "kierto" else 0.15), dt * 3.0)
+		b.hold_weapon(g.aim)
 		var q := Vector3(g.pos.x, TerrainMath.ground(g.pos.x, g.pos.z) + b.hip_height(), g.pos.z)
 		b.transform = Transform3D(Basis(Vector3.UP, -deg_to_rad(g.yaw)), q)
 		b.look(0.5 * sin(g.look * 1.6) if g.state == "etsii" and g.speed < 0.1 else 0.0)
 		g.mark.text = "!" if g.state == "jahti" else ("?" if g.state == "etsii" or g.alert > 0.25 else "")
 		g.mark.modulate = Color(1.0, 0.25, 0.15) if g.state == "jahti" else Color(1.0, 0.75, 0.2)
+
+
+## Kaatunut vartija jää selälleen, ja lamppu sammuu.
+func _lie_down(g: Dictionary, dt: float) -> void:
+	var b: Soldier = g.body
+	var y := TerrainMath.ground(g.pos.x, g.pos.z)
+	g.fall = minf(1.0, g.fall + dt * 1.9)
+	var k: float = g.fall * g.fall
+	b.pose("stand", 1.0 - exp(-dt * 10.0))
+	var facing := Basis(Vector3.UP, -deg_to_rad(g.yaw))
+	b.transform = Transform3D(facing * Basis(Vector3.RIGHT, PI * 0.5 * k), Vector3(g.pos.x, y + lerpf(Soldier.HIP, 0.17, k), g.pos.z) + facing.z * 0.75 * k)
+	b.look(0.35 * k)
+	b.drop_weapon(Transform3D(facing * Basis(Vector3.UP, 0.9) * Basis(Vector3.BACK, PI * 0.5), Vector3(g.pos.x, y + 0.05 + 0.8 * (1.0 - k), g.pos.z) + facing.x * 0.65))
+	g.torch.visible = false
+	g.mark.text = ""

@@ -17,6 +17,8 @@ const O2_SECONDS := 1000.0
 
 var state := State.MENU
 var mission: Dictionary = Missions.LIST[0]
+var gear := Loadout.DEFAULT.duplicate(true)       # hahmon ulkonäkö, ase ja varusteet
+var _dressing := false          # valikossa on auki varustesivu
 var free_options := FreeJump.DEFAULT.duplicate()   # vapaan hypyn valinnat
 var mission_weather := ""       # tehtäviin valittu sää, tyhjä = tehtävän oma
 var mission_index := 0
@@ -135,6 +137,11 @@ func _ready() -> void:
 	menu.free_changed.connect(func(k: String, id: String) -> void:
 		free_options[k] = id
 		_prepare(FreeJump.INDEX))
+	menu.gear_opened.connect(_open_gear)
+	menu.missions_opened.connect(func() -> void: menu.show_missions(best, mission_weather))
+	menu.gear_changed.connect(func() -> void:
+		Loadout.save_to(save_path, gear)
+		_wear_gear())
 	menu.weather_changed.connect(func(id: String) -> void:
 		mission_weather = id
 		_prepare(maxi(mission_index, 0)))
@@ -159,6 +166,8 @@ func _ready() -> void:
 		elif id in ["all", "effects"]: sound.play("beep"))
 	_load_best()
 	free_options = FreeJump.load_options(save_path)
+	gear = Loadout.load_from(save_path)
+	_wear_gear()
 	_load_quality()
 	open_menu()
 
@@ -166,13 +175,15 @@ func _ready() -> void:
 func _setup_input() -> void:
 	var keys := {
 		fwd = [KEY_W, KEY_UP], back = [KEY_S, KEY_DOWN], left = [KEY_A, KEY_LEFT], right = [KEY_D, KEY_RIGHT],
-		action = [KEY_SPACE], oxygen = [KEY_O], nvg = [KEY_N], cut = [KEY_C], use = [KEY_E], time_warp = [KEY_T], pause = [KEY_ESCAPE, KEY_P],
+		action = [KEY_SPACE], oxygen = [KEY_O], nvg = [KEY_N], cut = [KEY_C], use = [KEY_E], reload = [KEY_R], lure = [KEY_G], smoke = [KEY_H], glasses = [KEY_Z], aim = [], fire = [], time_warp = [KEY_T], pause = [KEY_ESCAPE, KEY_P],
 		run = [KEY_SHIFT], trick = [KEY_F], pose1 = [KEY_1, KEY_KP_1], pose2 = [KEY_2, KEY_KP_2], pose3 = [KEY_3, KEY_KP_3], pose4 = [KEY_4, KEY_KP_4],
 		view = [KEY_V], mute = [KEY_M], fullscreen = [KEY_F11],
 	}
 	var pads := {action = JOY_BUTTON_A, cut = JOY_BUTTON_B, use = JOY_BUTTON_X, run = JOY_BUTTON_LEFT_STICK, trick = JOY_BUTTON_LEFT_SHOULDER,
 		pose1 = JOY_BUTTON_DPAD_DOWN, pose2 = JOY_BUTTON_DPAD_UP, pose3 = JOY_BUTTON_DPAD_LEFT, pose4 = JOY_BUTTON_DPAD_RIGHT, oxygen = JOY_BUTTON_X, nvg = JOY_BUTTON_Y, time_warp = JOY_BUTTON_RIGHT_SHOULDER, view = JOY_BUTTON_RIGHT_STICK, pause = JOY_BUTTON_START}
-	var axes := {fwd = [JOY_AXIS_LEFT_Y, -1.0], back = [JOY_AXIS_LEFT_Y, 1.0], left = [JOY_AXIS_LEFT_X, -1.0], right = [JOY_AXIS_LEFT_X, 1.0]}
+	var mouse := {aim = MOUSE_BUTTON_RIGHT, fire = MOUSE_BUTTON_LEFT}
+	var axes := {aim = [JOY_AXIS_TRIGGER_LEFT, 1.0], fire = [JOY_AXIS_TRIGGER_RIGHT, 1.0],
+		fwd = [JOY_AXIS_LEFT_Y, -1.0], back = [JOY_AXIS_LEFT_Y, 1.0], left = [JOY_AXIS_LEFT_X, -1.0], right = [JOY_AXIS_LEFT_X, 1.0]}
 	for a in keys:
 		if InputMap.has_action(a): continue
 		InputMap.add_action(a, 0.25)
@@ -180,6 +191,10 @@ func _setup_input() -> void:
 			var e := InputEventKey.new()
 			e.physical_keycode = k
 			InputMap.action_add_event(a, e)
+		if mouse.has(a):
+			var click := InputEventMouseButton.new()
+			click.button_index = mouse[a]
+			InputMap.action_add_event(a, click)
 		if pads.has(a):
 			var b := InputEventJoypadButton.new()
 			b.button_index = pads[a]
@@ -202,6 +217,7 @@ func open_menu() -> void:
 	state = State.MENU
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_nvg = false
+	_dressing = false
 	hypoxia = 0.0
 	_clear_ground()
 	player.visible = false
@@ -216,8 +232,7 @@ func open_menu() -> void:
 	_prepare(mission_index)
 	aircraft.ramp_open = 1.0
 	sound.clear_radio()
-	if mission_index == FreeJump.INDEX: menu.show_free(free_options)
-	else: menu.show_main(best, mission_weather)
+	menu.show_main()
 
 
 func _preview(i: int) -> void:
@@ -295,8 +310,11 @@ func start(i: int, intro := true) -> void:
 	aircraft.visible = true
 	aircraft.ramp_open = 0.0
 	aircraft.set_signal(1)
+	_dressing = false
 	player.visible = true
 	player.scale = Vector3.ONE
+	player.crouch = 0.0
+	player.sling()
 	chute.visible = false
 	_reserve.visible = false
 	_fault_told = false
@@ -408,8 +426,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if not playing():
 		return
 	if e is InputEventMouseMotion:
-		_look.x += e.relative.x * 0.16
-		_look.y = clampf(_look.y - e.relative.y * 0.13, -55.0, 50.0)
+		var slow := clampf(cam.fov / 64.0, 0.12, 1.0) if state == State.GROUND else 1.0
+		_look.x += e.relative.x * 0.16 * slow
+		_look.y = clampf(_look.y - e.relative.y * 0.13 * slow, -55.0, 50.0)
 		_look_idle = 0.0
 	elif e.is_action_pressed("pause"):
 		pause()
@@ -423,6 +442,11 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e.is_action_pressed("view"):
 		first_person = not first_person
 		_look = Vector2(rad_to_deg(_face) if state == State.CABIN and first_person else _look.x, 0.0)
+	elif state == State.GROUND and e.is_action_pressed("reload"): ground.kit.reload()
+	elif state == State.GROUND and e.is_action_pressed("lure"): ground.kit.throw("harhautin")
+	elif state == State.GROUND and e.is_action_pressed("smoke"): ground.kit.throw("savu")
+	elif state == State.GROUND and e.is_action_pressed("glasses"):
+		if "kiikari" in gear.gear: ground.kit.glasses = not ground.kit.glasses
 	elif e.is_action_pressed("time_warp"):
 		warp = WARPS[(WARPS.find(warp) + 1) % WARPS.size()]
 	elif e.is_action_pressed("action"):
@@ -456,7 +480,7 @@ func _close_settings() -> void:
 	if not _auto_quality: f.set_value("kuva", "laatu", quality)
 	f.set_value("peli", "vaaratilanteet", hazards)
 	f.save(sound.SETTINGS_PATH)
-	if state == State.MENU: menu.show_main(best, mission_weather)
+	if state == State.MENU: menu.show_main()
 	else: menu.show_pause()
 
 
@@ -543,6 +567,8 @@ func read_controls() -> JumpPhysics.Controls:
 	c.run = Input.is_action_pressed("run")
 	c.trick = Input.is_action_pressed("trick")
 	c.use = Input.is_action_pressed("use")
+	c.aim = Input.is_action_pressed("aim")
+	c.fire = Input.is_action_pressed("fire")
 	return c
 
 
@@ -899,6 +925,70 @@ func pickup_helicopter() -> Helicopter:
 	return _planes[1]
 
 
+## Pelaajan katseen lähtöpiste ja suunta maatehtävässä: tähän suuntaan ammutaan ja heitetään.
+func aim_ray() -> Array:
+	var h := deg_to_rad(_look.x)
+	var p := deg_to_rad(view_pitch())
+	var dir := Vector3(sin(h) * cos(p), sin(p), -cos(h) * cos(p))
+	var from := player.eye_position() if first_person or ground.kit.scoped() else _shoulder()
+	return [from, dir]
+
+
+func view_pitch() -> float:
+	return clampf(_look.y - (0.0 if first_person else 8.0), -80.0, 60.0)
+
+
+## Kohta oikean olan vieressä, jonka ympäri kamera kiertää.
+func _shoulder() -> Vector3:
+	var h := deg_to_rad(_look.x)
+	return jumper.pos + Vector3.UP * lerpf(0.72, 0.20, player.crouch) + Vector3(cos(h), 0, sin(h)) * lerpf(0.72, 0.50, ground.kit.aim)
+
+
+## Rekyyli nostaa katsetta (astetta).
+func kick(up: float, side: float) -> void:
+	_look += Vector2(side, up)
+
+
+# --- Varusteet -------------------------------------------------------------
+
+## Pelaaja ja ryhmä pukeutuvat samaan kuvioon. Ryhmällä on aina karbiinit.
+func _wear_gear() -> void:
+	Loadout.dress(player, gear)
+	if player.weapon_id != gear.weapon: player.arm(gear.weapon)
+	Loadout.paint_canopy(chute, gear)
+	for t in _team:
+		Loadout.dress(t.body, gear)
+		if t.body.weapon == null: t.body.arm("karbiini")
+
+
+func _open_gear() -> void:
+	_prepare(0)
+	_dressing = true
+	player.visible = true
+	player.sitting = false
+	player.has_mask = false
+	player.crouch = 0.0
+	player.drop_parachute(false)
+	menu.show_gear(gear)
+
+
+## Hahmo seisoo avoimen rampin edessä ja kääntyilee hitaasti.
+func _view_gear(dt: float) -> void:
+	player.walk_speed = 0.0
+	player.animate_walk(dt)
+	player.show_toggles(false)
+	player.look(0.0)
+	player.hold_weapon(0.0)
+	var at := Vector3(-0.15, 0, Aircraft.RAMP_Z - 1.2)
+	_soldier_in_cabin(player, at, PI + sin(_hover * 0.35) * 1.1)
+	cam.fov = 40.0
+	cam.position = aircraft.transform * (at + Vector3(0.0, 1.25, -3.3))
+	cam.look_at(aircraft.transform * (at + Vector3(0, 1.0, 0)), Vector3.UP)
+	# Hahmo kuvan oikealle puolelle valikon viereen
+	cam.basis = cam.basis.rotated(cam.basis.y.normalized(), deg_to_rad(16.0))
+	aircraft.fill.position = at + Vector3(0.4, 0.8, -2.0)
+
+
 func hide_chutes() -> void:
 	chute.visible = false
 	_reserve.visible = false
@@ -906,8 +996,9 @@ func hide_chutes() -> void:
 
 
 ## Vartija sai hyppääjän kiinni: maatehtävää voi yrittää uudestaan ilman uutta hyppyä.
-func fail_ground() -> void:
-	_landing_text = ["JÄIT KIINNI", "Liiku kyykyssä kivien ja laatikoiden suojassa. Juoksu kuuluu kauas, joten säästä se pakenemiseen."]
+func fail_ground(shot := false) -> void:
+	if shot: _landing_text = ["HAAVOITUIT", "Ammu suojan takaa ja vaihda paikkaa. Kunto palautuu, kun pysyt hetken näkymättömissä."]
+	else: _landing_text = ["JÄIT KIINNI", "Liiku kyykyssä kivien ja laatikoiden suojassa. Juoksu kuuluu kauas, joten säästä se pakenemiseen."]
 	_finish_task(true)
 
 
@@ -938,13 +1029,15 @@ func retry_ground() -> void:
 func _view_ground(dt: float) -> void:
 	ground.view(dt)
 	_cam_heading = _look.x
-	var low := player.crouch
-	var p := deg_to_rad(_look.y - 8.0)
-	var h := deg_to_rad(_cam_heading)
-	var dir := Vector3(sin(h) * cos(p), sin(p), -cos(h) * cos(p))
-	cam.fov = lerpf(cam.fov, 74.0 if first_person else 64.0, 1.0 - exp(-dt * 6.0))
-	if first_person:
-		cam.position = player.eye_position()
+	var ray := aim_ray()
+	var dir: Vector3 = ray[1]
+	var zoom := ground.kit.zoom()
+	if zoom > 0.0 and not first_person and not ground.kit.scoped(): zoom = maxf(zoom, 46.0)
+	var eyes := first_person or ground.kit.scoped()
+	cam.fov = lerpf(cam.fov, zoom if zoom > 0.0 else (74.0 if first_person else 64.0), 1.0 - exp(-dt * (14.0 if zoom > 0.0 else 8.0)))
+	player.visible = not ground.kit.scoped() and not ground.leaving()
+	if eyes:
+		cam.position = ray[0]
 		cam.look_at(cam.position + dir, Vector3.UP)
 		return
 	if ground.leaving():
@@ -952,9 +1045,8 @@ func _view_ground(dt: float) -> void:
 		cam.position = Vector3(Outpost.PICKUP.x - 24.0, TerrainMath.ground(Outpost.PICKUP.x - 24.0, Outpost.PICKUP.z - 6.0) + 1.7, Outpost.PICKUP.z - 6.0)
 		cam.look_at(ground.helicopter_position() + Vector3.UP * 2.0, Vector3.UP)
 		return
-	var side := Vector3(cos(h), 0, sin(h))
-	var focus := jumper.pos + Vector3.UP * lerpf(0.72, 0.20, low) + side * 0.72
-	var back := -dir * 3.4
+	var focus: Vector3 = ray[0]
+	var back := -dir * lerpf(3.4, 2.1, ground.kit.aim)
 	back *= maxf(0.12, ground.base.reach(focus, focus + back, 1.0) - 0.06)
 	var pos := focus + back
 	pos.y = maxf(pos.y, TerrainMath.ground(pos.x, pos.z) + 0.35)
@@ -1080,7 +1172,9 @@ func _update_view(dt: float) -> void:
 	player.head_visible = not (first_person and state != State.MENU) or in_intro()
 	if _master.visible: _view_master(dt)
 	match state:
-		State.MENU: _view_menu()
+		State.MENU:
+			if _dressing: _view_gear(dt)
+			else: _view_menu()
 		State.CABIN: _view_cabin(dt)
 		State.GROUND: _view_ground(dt)
 		_:
@@ -1095,7 +1189,7 @@ func _update_view(dt: float) -> void:
 	var flying := playing() and jumper != null and jumper.mode != JumpPhysics.Mode.DOWN
 	world.set_streaks(cam.position, jumper.vel if jumper else Vector3.ZERO, clampf((air - 25.0) / 60.0, 0.0, 0.5) if flying and _exit_view <= 1.0 else 0.0)
 	world.env.tonemap_exposure = world.base_exposure * ((9.0 if mission.light == "night" else 1.5) if _nvg else 1.0)
-	aircraft.fill.visible = state == State.CABIN
+	aircraft.fill.visible = state == State.CABIN or _dressing
 	world.set_light_shafts((state == State.CABIN and not (in_intro() and Intro.shot_index(_cabin_time) == 0)) or (jumper != null and _exit_view > 0.0))
 	_fx.visible = quality > 0 or _nvg or hypoxia > 0.01 or (ground != null and state == State.GROUND)
 	_fx.material.set_shader_parameter("nvg", 1.0 if _nvg else 0.0)

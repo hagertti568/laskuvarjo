@@ -10,6 +10,7 @@ const FOREARM := 0.25
 const THIGH := 0.42
 const SHIN := 0.42
 const SHOULDER := Vector3(0.205, 0.435, 0.0)
+const EYE := Vector3(0, 0.70, -0.09)         ## Silmät selkärangan koordinaateissa
 const RUCK_JOINT := Vector3(0.0, 0.02, 0.15)
 const HIP_JOINT := Vector3(0.095, -0.03, 0.0)
 
@@ -19,7 +20,7 @@ const TOGGLE_DOWN := Vector3(0.26, 0.38, -0.36)
 const TOGGLE_RING := Vector3(0.225, 1.02, 0.02)
 
 ## Mallin pinnat, jotka kuuluvat laskuvarjoon ja varusterepun kiinnitykseen
-const PARACHUTE := ["container", "ruck", "tape", "rope", "handle"]
+const PARACHUTE := ["container", "ruck", "tape", "rope", "handle", "steel"]
 
 const POSES := {
 	stand = {arm = Vector3(-0.04, 0, 0.17), fore = Vector3(0.24, 0, -0.05), leg = Vector3(0.02, 0, 0.05), shin = Vector3(-0.05, 0, 0), foot = 0.03, spine = -0.03, hand = 1.35, grip = 0.35},
@@ -63,7 +64,9 @@ var _skeleton: Skeleton3D
 var _head_mesh: MeshInstance3D
 var _bones := {}               # luun numero -> nivel
 var _parachute_parts: Array = []   # [verkko, pinta, materiaali]
-var _uniform_parts: Array = []
+var _look_parts: Array = []        # pinnat, joiden väri tulee varustevalikosta
+var weapon: Node3D
+var weapon_id := "ei"
 static var _hidden: StandardMaterial3D
 static var _meshes := {}
 static var _materials := {}
@@ -115,7 +118,7 @@ func _build_model() -> void:
 			var id := mi.mesh.surface_get_material(k).resource_name
 			mi.set_surface_override_material(k, _material(id))
 			if id in PARACHUTE: _parachute_parts.append([mi, k, _material(id)])
-			if id == "uniform": _uniform_parts.append([mi, k, _material(id)])
+			if id in ["uniform", "camogear", "tan"]: _look_parts.append([mi, k, id])
 		mi.custom_aabb = AABB(Vector3(-1.2, -1.4, -1.2), Vector3(2.4, 2.8, 2.4))
 		if mi.name == "HeadMesh": _head_mesh = mi
 
@@ -328,12 +331,6 @@ func animate_walk(dt: float) -> void:
 	_turn(_spine, Vector3(-0.03 - 0.62 * crouch - 0.05 * _stride - 0.14 * run + 0.008 * breath, twist, cos(_phase) * 0.015 * _stride + sin(_time * 0.5) * 0.010 * idle), k)
 
 
-## Taskulamppu oikeassa kädessä vyötärön korkeudella. Kutsu animate_walk-kutsun jälkeen.
-func hold_torch(k: float) -> void:
-	_reach(1, Vector3(0.24, 0.09, -0.30), Vector3(0.6, -1.0, 0.3), k)
-	_grip(1, 0.9, k)
-
-
 ## Molemmat kädet työssä edessä: varjon keräys tai laitteen kiinnitys.
 func work(t: float, k: float) -> void:
 	for i in 2:
@@ -355,11 +352,77 @@ func drop_parachute(off := true) -> void:
 ## Vartija: tummempi maastopuku ilman hyppyvarusteita.
 func make_guard() -> void:
 	drop_parachute()
-	for k in _uniform_parts:
-		var m: StandardMaterial3D = k[2].duplicate()
-		m.albedo_texture = TextureKit.grime()
-		m.albedo_color = Color(0.17, 0.19, 0.22)
+	set_look(TextureKit.grime(), Color(0.11, 0.115, 0.12), Color(0.10, 0.105, 0.11), Color(0.17, 0.19, 0.22))
+	arm("karbiini", true)
+
+
+## Maastopuvun kuvio sekä liivin ja kypärän väri. tint kertoo puvun kuvion värin.
+func set_look(cloth: Texture2D, gear: Color, helmet: Color, tint := Color.WHITE) -> void:
+	for k in _look_parts:
+		var m: StandardMaterial3D = _material(k[2]).duplicate()
+		match k[2]:
+			"uniform":
+				m.albedo_texture = cloth
+				m.albedo_color = tint
+			"camogear": m.albedo_color = gear
+			"tan": m.albedo_color = helmet
 		k[0].set_surface_override_material(k[1], m)
+
+
+# --- Ase -------------------------------------------------------------------
+
+func arm(id: String, torch := false) -> void:
+	if weapon: weapon.queue_free()
+	weapon = null
+	weapon_id = id
+	if id == "ei": return
+	weapon = WeaponKit.build(id, torch)
+	_spine.add_child(weapon)
+	sling()
+
+
+## Hypyn ajaksi pitkä ase on kyljellä piippu alaspäin ja pistooli lonkalla.
+func sling() -> void:
+	if weapon == null: return
+	weapon.top_level = false
+	var down := Basis(Vector3.RIGHT, -PI * 0.5)
+	if weapon_id == "pistooli": weapon.transform = Transform3D(down * Basis(Vector3.BACK, PI), Vector3(0.215, 0.0, 0.01))
+	else: weapon.transform = Transform3D(Basis(Vector3.BACK, 0.06) * down, Vector3(-0.235, 0.42, 0.13))
+
+
+## Ase käsissä. raise: 0 = piippu alhaalla, 1 = tähtäys. pitch = tähtäyksen korkeuskulma.
+## eyes = ensimmäinen persoona: ase seuraa katsetta, ja tähtäin nousee silmän eteen. Kutsu animate_walk-kutsun jälkeen.
+func hold_weapon(raise: float, pitch := 0.0, eyes := false) -> void:
+	var k := 1.0
+	if weapon == null: return
+	weapon.top_level = false
+	var short := weapon_id == "pistooli"
+	var low := Vector3(0.05, 0.17, -0.34) if short else Vector3(0.12, 0.20, -0.20)
+	var high := Vector3(0.05, 0.53, -0.47) if short else Vector3(0.095, 0.50, -0.27)
+	var turn := Basis(Vector3.UP, lerpf(0.10 if short else 0.55, 0.0, raise)) * Basis(Vector3.RIGHT, lerpf(-0.70, pitch, raise))
+	if eyes:
+		var tilt := Basis(Vector3.RIGHT, pitch)
+		turn = tilt * Basis(Vector3.UP, 0.05 * (1.0 - raise))
+		low = Vector3(0.10, -0.17, -0.42) if short else Vector3(0.105, -0.205, -0.27)
+		high = Vector3(0.0, -0.066, -0.50) if short else Vector3(0.0, -0.112, -0.30)
+		weapon.transform = Transform3D(_spine.basis.inverse() * turn, EYE + _spine.basis.inverse() * tilt * low.lerp(high, raise))
+	else: weapon.transform = Transform3D(_spine.basis.inverse() * turn, low.lerp(high, raise))
+	var grip: Vector3 = weapon.get_node("Grip").position
+	_reach(1, weapon.transform * Vector3(0.010, -0.035, 0.085), Vector3(0.40, -1.0, 0.25), k)
+	_reach(0, weapon.transform * (grip + (Vector3(-0.03, -0.02, 0.075) if short else Vector3(-0.045, -0.065, 0.115))), Vector3(-0.35, -1.0, 0.1), k)
+	_grip(1, 0.72, k)
+	_grip(0, 0.62, k)
+
+
+func muzzle() -> Vector3:
+	return weapon.get_node("Muzzle").global_position
+
+
+## Kaatunut vartija: ase putoaa viereen maahan.
+func drop_weapon(at: Transform3D) -> void:
+	if weapon == null: return
+	weapon.top_level = true
+	weapon.global_transform = at
 
 
 ## Lantion korkeus maasta niin, että alempi jalka koskettaa lattiaa.
@@ -493,4 +556,4 @@ func look(yaw: float, pitch := 0.0) -> void:
 
 ## Silmien paikka maailmassa. back siirtää kameraa taaksepäin, jotta kädet mahtuvat kuvaan.
 func eye_position(back := 0.0) -> Vector3:
-	return _spine.global_transform * Vector3(0, 0.70 + back * 0.45, -0.09 + back)
+	return _spine.global_transform * (EYE + Vector3(0, back * 0.45, back))

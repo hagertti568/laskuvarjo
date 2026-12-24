@@ -2,7 +2,13 @@
 
 Sotilaallinen laskuvarjopeli Godotilla. Hypyt lähtevät C-130-tyyppisen kuljetuskoneen perärampilta, ja kuvakulma on kolmannesta tai ensimmäisestä persoonasta.
 
-## Käynnistys
+## Käynnistys Windowsissa
+
+Valmis peli on yksi tiedosto, `Laskuvarjo.exe`. Kaksoisnapsauta sitä: mitään ei tarvitse asentaa. Windows voi varoittaa tuntemattomasta julkaisijasta, koska peliä ei ole allekirjoitettu. Valitse silloin **Lisätietoja** ja **Suorita joka tapauksessa**.
+
+Oman `.exe`-tiedoston saa Godotista: **Editor > Manage Export Templates** lataa vientipohjat, ja sen jälkeen **Project > Export > Windows > Export Project**. Asetukset ovat valmiina tiedostossa `export_presets.cfg`.
+
+## Avaaminen Godotissa
 
 1. Lataa [Godot 4.8](https://godotengine.org/download) (tavallinen versio, ei .NET).
 2. Hae tämä repo koneelle: **Code** ja **Download ZIP**, tai `git clone`.
@@ -38,6 +44,9 @@ Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 1
 | F pohjassa maahan tullessa | Kierähdys |
 | C maassa | Kyykky päälle ja pois |
 | E pohjassa | Maatehtävän teot: varjon piilotus ja laitteen kiinnitys |
+| Oikea ja vasen hiiren nappi | Tähtäys ja laukaus maatehtävässä |
+| R | Lataus |
+| G, H, Z | Harhautin, savu ja kiikari, jos otit ne mukaan |
 | 1, 2, 3, 4 | Asento: vatsallaan, selällään, pää alaspäin, istuen |
 | Hiiri | Kameran kääntö |
 | V | Ensimmäinen tai kolmas persoona |
@@ -67,15 +76,27 @@ Tehtävä **Hiljainen vieras** jatkuu laskeutumisen jälkeen, kunhan laskeudut a
 
 Vartijat näkevät eteensä lampun suuntaan, ja kartta näyttää heidän näkökenttänsä. Kyykyssä sinut näkee vain läheltä, ja kivet, laatikot ja säkit peittävät kokonaan. Juoksu kuuluu kauas. Hälytyksestä pääsee eroon juoksemalla pois näkyvistä. Jos jäät kiinni, maatehtävää voi yrittää uudestaan ilman uutta hyppyä.
 
+Vartijat voi myös kaataa, jos otit aseen. Vaimennettu pistooli kuuluu vain lähelle, mutta karbiini herättää koko aseman. Aseistettua hyppääjää vartijat ampuvat. Aseetonta he yrittävät vain ottaa kiinni. Kunto palautuu, kun pysyt hetken osumatta. Eniten pisteitä saa hiipimällä kenenkään huomaamatta.
+
+## Varusteet
+
+Päävalikon **Varusteet** näyttää hahmon ruumassa. Valitse maastopuku, kypärä, varjon väri, ase ja enintään kaksi varustetta:
+
+- **Kiikari** (Z) näyttää kauas.
+- **Harhauttimet** (G) piippaavat ja houkuttelevat vartijat luokseen.
+- **Savut** (H) peittävät vartijoiden näkyvyyden.
+- **Raskas liivi** suojaa osumilta, mutta hidastaa juoksua.
+
 ## Vapaa hyppy ja sää
 
 Päävalikon **Vapaa hyppy** on hyppy ilman tehtävää ja pisteitä. Valitse korkeus (2 000, 4 000, 6 000 tai 9 000 m), kuljetuskone tai helikopteri, paikka, sää ja vuorokaudenaika. Lisäksi voit valita, aukeaako varjo normaalisti. Säät ovat selkeä, pilvinen, sivutuuli, lumisade ja ukkonen.
 
-Tehtäviin voi vaihtaa sään päävalikon oikean alakulman napista **Tehtävien sää**.
+Tehtäviin voi vaihtaa sään tehtävälistan oikean alakulman napista **Tehtävien sää**.
 
 ## Rakenne
 
 - `scripts/missions.gd`: tehtävät, tuuli, korkeudet ja valaistus. Helpoin paikka aloittaa muokkaus.
+- `scripts/loadout.gd`: maastopuvut, aseet ja varusteet. `scripts/weapon_kit.gd` piirtää aseet ja `scripts/arsenal.gd` hoitaa ampumisen.
 - `scripts/weather.gd`: säät ja vuorokaudenajat. Uusi sää syntyy lisäämällä rivi listaan.
 - `scripts/free_jump.gd`: vapaan hypyn korkeudet ja paikat.
 - `scripts/jump_physics.gd`: vapaapudotuksen ja varjon fysiikka sekä pisteet.

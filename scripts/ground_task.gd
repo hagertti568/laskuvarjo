@@ -1,7 +1,7 @@
 class_name GroundTask
 extends Node3D
 ## Maatehtävä laskeutumisen jälkeen: varjo piiloon, laite radioasemaan ja nouto helikopterilla.
-## Ei ampumista: vartijat näkevät ja kuulevat, ja heidät pitää väistää.
+## Vartijat näkevät ja kuulevat. Heidät voi väistää kokonaan tai kaataa aseella, jos pelaaja otti sellaisen.
 
 enum Phase { HIDE, SNEAK, LEAVE, DONE }
 
@@ -14,6 +14,10 @@ const VIEW := 40.0              ## Kuinka kauas vartija näkee seisovan hyppää
 const LOW_VIEW := 0.42          ## Kyykyssä näkyy vain näin suurelta osalta matkaa
 const VIEW_COS := 0.60          ## Näkökentän puolikas noin 53 astetta
 const CATCH := 1.5
+const AIM_WALK := 1.3
+const SHOT_RANGE := 60.0        ## Vartijat ampuvat tätä lähempää, mutta vain aseistettua pelaajaa
+const SHOT_DAMAGE := 0.20
+const HEAL_WAIT := 5.0          ## Näin pitkään osumatta, ja kunto alkaa palautua (s)
 const HELI_TIME := 24.0         ## Helikopterin lento noutopaikalle (s)
 const MAX_DISTANCE := 700.0     ## Tätä kauempana maalista tehtävää ei enää ehdi
 
@@ -26,6 +30,12 @@ var danger := 0.0               ## Suurin vartijan epäily 0..1
 var alarms := 0
 var time := 0.0
 var base: Outpost
+var kit: Arsenal                ## Pelaajan ase ja varusteet
+var health := 1.0
+var hurt := 0.0                 ## Tuore osuma 0..1, punertaa ruudun reunat
+var _healthy := 0.0
+var _armor := 1.0
+var _rng := RandomNumberGenerator.new()
 var _speed := 0.0
 var _fade := 0.0
 var _faded := Callable()
@@ -53,6 +63,10 @@ func _ready() -> void:
 	add_child(base)
 	base.reset()
 	base.view(0.0)
+	kit = Arsenal.new(self, game.gear)
+	add_child(kit)
+	kit.reset()
+	_armor = 0.55 if "liivi" in kit.gear else 1.0
 
 
 ## Hypyn aikana vartijat kiertävät asemaa, mutta eivät vielä etsi ketään.
@@ -102,6 +116,9 @@ func _reset(p: Phase) -> void:
 	game.jumper.pos = _start
 	game.jumper.vel = Vector3.ZERO
 	base.reset()
+	kit.reset()
+	health = 1.0
+	hurt = 0.0
 
 
 ## Paikka, jota kompassi ja kartta näyttävät.
@@ -125,8 +142,19 @@ func hint() -> String:
 	var near := _flat(game.jumper.pos, goal()) < _use_range()
 	if phase == Phase.HIDE and near: return "Pidä E pohjassa: piilota varjo"
 	if phase == Phase.SNEAK and near: return "Pidä E pohjassa: kiinnitä laite"
-	if chased(): return "Shift: juokse karkuun ja katoa näkyvistä"
+	if chased(): return "Ammu takaisin suojasta tai juokse näkymättömiin" if kit.armed() else "Shift: juokse karkuun ja katoa näkyvistä"
+	if kit.glasses: return "Z: laske kiikari"
+	if kit.armed() and fmod(time, 24.0) > 12.0:
+		return "Oikea hiiri: tähtää   Vasen hiiri: ammu   R: lataa" + _gear_hint()
 	return "WASD: liiku   C: %s   Shift: juokse, mutta se kuuluu   V: kuvakulma   N: pimeänäkö" % ("nouse ylös" if crouched else "kyykky")
+
+
+func _gear_hint() -> String:
+	var t := ""
+	if kit.lures > 0: t += "   G: harhautin"
+	if kit.smokes > 0: t += "   H: savu"
+	if "kiikari" in kit.gear: t += "   Z: kiikari"
+	return t
 
 
 func chased() -> bool:
@@ -175,6 +203,8 @@ func step(dt: float, c: JumpPhysics.Controls) -> void:
 		return
 	_move(dt, c)
 	_use(dt, c)
+	kit.step(dt, c)
+	_heal(dt)
 	_step_guards(dt)
 	if game.state != game.State.GROUND: return
 	_step_heli(dt)
@@ -187,7 +217,8 @@ func _move(dt: float, c: JumpPhysics.Controls) -> void:
 	if move.length() > 1.0: move = move.normalized()
 	if busy != "": move = Vector3.ZERO
 	if c.run and move.length() > 0.1: crouched = false
-	var top := CROUCH if crouched else (RUN if c.run else WALK)
+	var top := CROUCH if crouched else (RUN * (0.88 if _armor < 1.0 else 1.0) if c.run else WALK)
+	if kit.aim > 0.3 or kit.glasses: top = minf(top, AIM_WALK)
 	_speed = move_toward(_speed, top * move.length(), dt * 12.0)
 	j.vel = move.normalized() * _speed
 	var before := j.pos
@@ -195,8 +226,10 @@ func _move(dt: float, c: JumpPhysics.Controls) -> void:
 	if _heli.visible and _landed(): j.pos = _around_heli(j.pos)
 	j.pos.y = TerrainMath.ground(j.pos.x, j.pos.z) + Soldier.HIP
 	if dt > 0.0: _speed = minf(_speed, _flat(j.pos, before) / dt + 0.6)
-	if move.length() > 0.1:
-		j.heading = fposmod(j.heading + JumpPhysics.angle_diff(JumpPhysics.heading_of(move), j.heading) * (1.0 - exp(-dt * 10.0)), 360.0)
+	# Tähdätessä vartalo osoittaa katseen suuntaan, muuten kulkusuuntaan
+	var aiming: bool = kit.aim > 0.05 or kit.glasses or (game.first_person and busy == "")
+	if move.length() > 0.1 or aiming:
+		j.heading = fposmod(j.heading + JumpPhysics.angle_diff(h if aiming else JumpPhysics.heading_of(move), j.heading) * (1.0 - exp(-dt * (22.0 if aiming else 10.0))), 360.0)
 	_step_wait -= dt * _speed
 	if _step_wait < 0.0 and _speed > 0.4:
 		_step_wait = 1.5 if c.run else 0.95
@@ -253,7 +286,11 @@ func _step_guards(dt: float) -> void:
 	if _speed > 0.5: noise = 2.5 if crouched else (24.0 if _speed > 3.0 else 8.0)
 	danger = 0.0
 	for g in base.guards:
+		if g.state == "maassa": continue
 		_sense(g, p, noise, dt)
+		_find_downed(g)
+		if g.state == "jahti" and kit.armed(): _shoot(g, p, dt)
+		if game.state != game.State.GROUND: return
 		_act(g, p, dt)
 		danger = maxf(danger, 1.0 if g.state == "jahti" else g.alert)
 		if g.state == "jahti" and _flat(g.pos, p) < CATCH:
@@ -277,7 +314,7 @@ func _sense(g: Dictionary, p: Vector3, noise: float, dt: float) -> void:
 	var view := VIEW * (LOW_VIEW if crouched else 1.0) * (1.25 if g.state == "jahti" else 1.0)
 	var sees := dist < view and d.normalized().dot(JumpPhysics.heading_vec(g.yaw)) > VIEW_COS
 	if dist < (1.6 if crouched else 3.5): sees = true
-	if sees: sees = not base.blocked(g.pos, p, Outpost.COVER if crouched else Outpost.WALL)
+	if sees: sees = not base.blocked(g.pos, p, Outpost.COVER if crouched else Outpost.WALL) and not kit.smoke_between(g.pos, p)
 	if sees:
 		g.alert = minf(1.0, g.alert + dt * (0.22 + 1.9 * pow(1.0 - minf(dist / view, 1.0), 1.5)))
 		g.seen_at = p
@@ -307,12 +344,99 @@ func _raise(p: Vector3) -> void:
 	game.sound.urgent("halytys")
 	game.say("Sinut havaittiin!", Color(1, 0.3, 0.2), 2.5)
 	for g in base.guards:
-		if _flat(g.pos, p) < 75.0:
+		if g.state != "maassa" and _flat(g.pos, p) < 75.0:
 			g.state = "jahti"
 			g.look = 0.0
 			g.alert = 1.0
 			g.blind = 0.0
 			g.seen_at = p
+
+
+## Kaatunut toveri paljastaa tunkeutujan: koko vartio alkaa etsiä.
+func _find_downed(g: Dictionary) -> void:
+	for d in base.guards:
+		if d.state != "maassa" or d.found or _flat(g.pos, d.pos) > VIEW * 0.6: continue
+		var to: Vector3 = d.pos - g.pos
+		to.y = 0.0
+		if to.length() > 2.0 and to.normalized().dot(JumpPhysics.heading_vec(g.yaw)) < VIEW_COS: continue
+		if base.blocked(g.pos, d.pos, Outpost.COVER) or kit.smoke_between(g.pos, d.pos): continue
+		d.found = true
+		alarms += 1
+		game.sound.play("horn")
+		game.say("Kaatunut vartija löytyi!", Color(1, 0.3, 0.2), 2.5)
+		for k in base.guards:
+			if k.state == "kierto" or k.state == "etsii":
+				_search(k, d.pos)
+				k.alert = maxf(k.alert, 0.7)
+
+
+## Laukaus kuuluu: kova ääni hälyttää, vaimennettu saa lähellä olevat tarkistamaan paikan.
+func heard(noise: float) -> void:
+	var p: Vector3 = game.jumper.pos
+	for g in base.guards:
+		if g.state in ["maassa", "jahti"] or _flat(g.pos, p) > noise: continue
+		if noise > 60.0:
+			_raise(p)
+			return
+		_search(g, p)
+		g.alert = maxf(g.alert, 0.55)
+
+
+## Harhautin houkuttelee vartijat, jotka eivät vielä jahtaa.
+func lure(at: Vector3, distance: float) -> void:
+	for g in base.guards:
+		if g.state in ["kierto", "etsii"] and _flat(g.pos, at) < distance:
+			if g.state == "etsii" and _flat(g.seen_at, at) < 1.0: continue
+			_search(g, at)
+
+
+## Palauttaa true, jos vartija kaatui. Haavoittunut hälyttää muut.
+func hurt_guard(g: Dictionary, damage: float) -> bool:
+	# Yllätetty vartija ei ehdi suojautua
+	g.health -= damage * (1.6 if g.state == "kierto" else 1.0)
+	if g.health > 0.0:
+		if g.state != "jahti": _raise(game.jumper.pos)
+		return false
+	g.state = "maassa"
+	g.speed = 0.0
+	g.alert = 0.0
+	game.sound.play("fall")
+	return true
+
+
+## Vartija ampuu, kun näkee pelaajan. Kyykky, liike ja etäisyys vaikeuttavat osumista.
+func _shoot(g: Dictionary, p: Vector3, dt: float) -> void:
+	var dist := _flat(g.pos, p)
+	if g.blind > 0.25 or dist > SHOT_RANGE:
+		g.shot = maxf(g.shot, 0.7)
+		return
+	g.shot -= dt
+	if g.shot > 0.0: return
+	g.shot = _rng.randf_range(0.8, 1.5)
+	var chance := clampf(0.80 - dist / 75.0, 0.12, 0.7) * (0.6 if crouched else 1.0) * (0.55 if _speed > 3.0 else 1.0)
+	var hit := _rng.randf() < chance
+	var to := p + Vector3.UP * 0.2 + (Vector3.ZERO if hit else Vector3(_rng.randf_range(-1, 1), _rng.randf_range(0.2, 1.0), _rng.randf_range(-1, 1)))
+	kit.show_enemy_shot(g.body.muzzle(), to)
+	game.sound.play("shot_far")
+	if hit: _wound(SHOT_DAMAGE)
+
+
+func _wound(amount: float) -> void:
+	health -= amount * _armor
+	hurt = 1.0
+	_healthy = 0.0
+	game.sound.play("hurt")
+	if health > 0.0: return
+	health = 0.0
+	phase = Phase.DONE
+	_faded = Callable()
+	game.fail_ground(true)
+
+
+func _heal(dt: float) -> void:
+	_healthy += dt
+	hurt = maxf(0.0, hurt - dt * 1.4)
+	if _healthy > HEAL_WAIT: health = minf(1.0, health + dt * 0.14)
 
 
 func _act(g: Dictionary, p: Vector3, dt: float) -> void:
@@ -344,6 +468,8 @@ func _act(g: Dictionary, p: Vector3, dt: float) -> void:
 			if g.blind < 1.2: g.seen_at = p
 			to = g.seen_at
 			speed = 4.25
+			# Aseistettua pelaajaa vartija lähestyy varoen ja ampuu matkan päästä
+			if kit.armed() and g.blind < 0.3 and _flat(g.pos, p) < 26.0: speed = 0.0
 			if g.blind > 5.0 or (g.blind > 1.5 and _flat(g.pos, to) < 1.5):
 				_search(g, g.seen_at)
 				g.alert = 0.7
@@ -436,6 +562,9 @@ func view(dt: float) -> void:
 	body.crouch = move_toward(body.crouch, 1.0 if crouched or busy != "" else 0.0, dt * 4.5)
 	body.walk_speed = 0.0 if phase == Phase.DONE else _speed
 	body.animate_walk(dt)
+	kit.view(dt)
+	if phase != Phase.HIDE and busy == "": body.hold_weapon(kit.aim, deg_to_rad(game.view_pitch()), game.first_person)
+	else: body.sling()
 	if busy != "": body.work(time, 1.0)
 	body.look(clampf(wrapf(deg_to_rad(JumpPhysics.angle_diff(j.heading, game.view_heading())), -PI, PI), -0.9, 0.9) if _speed < 0.3 else 0.0)
 	_stand(body, j)
@@ -445,6 +574,7 @@ func view(dt: float) -> void:
 			t.body.crouch = 1.0
 			t.body.walk_speed = 0.0
 			t.body.animate_walk(dt)
+			t.body.hold_weapon(0.0)
 			t.body.look(0.5 * sin(time * 0.5 + t.slot * 2.0))
 			_stand(t.body, t.jumper)
 
@@ -457,6 +587,6 @@ func _stand(body: Soldier, j: JumpPhysics.Jumper) -> void:
 func score() -> Dictionary:
 	var done := phase == Phase.DONE and _leave_time >= 0.0
 	var device := 200 if base.device.visible else 0
-	var quiet := maxi(0, 200 - alarms * 80) if done else 0
+	var quiet := maxi(0, 200 - alarms * 80 - kit.downed * 10) if done else 0
 	var quick := roundi(100.0 * clampf(1.0 - (time - 240.0) / 360.0, 0.0, 1.0)) if done else 0
-	return {device = device, quiet = quiet, quick = quick, total = device + quiet + quick, time = time, alarms = alarms, done = done}
+	return {device = device, quiet = quiet, quick = quick, total = device + quiet + quick, time = time, alarms = alarms, downed = kit.downed, done = done}

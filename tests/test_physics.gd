@@ -216,8 +216,57 @@ func _play_task(game: Node3D) -> void:
 	check(game.state == game.State.DEBRIEF and not game.last_result.task.done and task.alarms > 0, "vartija ottaa kiinni")
 	game.retry_ground()
 	check(game.state == game.State.GROUND and task.phase == GroundTask.Phase.SNEAK and task.danger == 0.0, "maatehtävän voi yrittää uudestaan")
+	_play_weapons(game)
 	game.open_menu()
 	check(game.ground == null, "maatehtävä siivotaan pois")
+
+
+## Ase ja varusteet: laukaus kaataa vartijan, lipas vaihtuu, harhautin houkuttelee ja savu peittää.
+func _play_weapons(game: Node3D) -> void:
+	game.gear = {camo = "musta", helmet = "musta", canopy = "sininen", weapon = "karbiini", gear = ["harhautin", "savu"]}
+	game._wear_gear()
+	Loadout.save_to(game.save_path, game.gear)
+	check(Loadout.load_from(game.save_path) == game.gear, "varusteet muistetaan")
+	check(Loadout.limited({weapon = "tarkkuus", gear = ["savu", "kiikari"]}, 0) == {weapon = "pistooli", gear = ["kiikari"]}, "lukitut varusteet jäävät pois")
+	game.start(MissionData.LIST.size() - 1)
+	_fly(game, true, true)
+	var task: GroundTask = game.ground
+	_hold(game, 4.0)
+	var kit := task.kit
+	var none := Physics.Controls.new()
+	for k in 60: game.advance(1.0 / 30.0, none)
+	var target: Dictionary = task.base.guards[2]
+	var spot := Vector3(60, 0, -60)
+	game.jumper.pos = Vector3(spot.x, TerrainMath.ground(spot.x, spot.z) + Soldier.HIP, spot.z)
+	target.pos = spot + Vector3(0, 0, -14)
+	target.yaw = 0.0
+	target.timer = 99.0
+	kit.throw("harhautin")
+	check(kit.lures == 2, "harhautin heitetään")
+	for k in 60: game.advance(1.0 / 30.0, none)
+	check(target.state == "etsii" and target.seen_at.distance_to(spot) > 5.0, "harhautin houkuttelee vartijan")
+	var aim := Physics.Controls.new()
+	aim.aim = true
+	aim.fire = true
+	for k in 90:
+		if target.state == "maassa": break
+		var d: Vector3 = target.pos + Vector3.UP * (TerrainMath.ground(target.pos.x, target.pos.z) + 1.0 - target.pos.y) - game.aim_ray()[0]
+		game._look = Vector2(Physics.heading_of(d), rad_to_deg(asin(d.normalized().y)) + 8.0)
+		game.advance(1.0 / 30.0, aim)
+	check(target.state == "maassa" and kit.downed == 1 and task.alarms > 0, "karbiini kaataa vartijan ja herättää aseman, patruunoita %d" % kit.mag)
+	check(kit.reload(), "lataus alkaa")
+	for k in 90: game.advance(1.0 / 30.0, none)
+	check(kit.mag == 30 and kit.spare < 120, "lipas vaihtui: %d ja %d" % [kit.mag, kit.spare])
+	kit.throw("savu")
+	for k in 75: game.advance(1.0 / 30.0, none)
+	var ray: Array = game.aim_ray()
+	check(kit.smoke_between(game.jumper.pos, game.jumper.pos + Vector3(ray[1].x, 0, ray[1].z).normalized() * 40.0), "savu peittää näkyvyyden")
+	task.health = 0.1
+	task._wound(0.5)
+	check(game.state == game.State.DEBRIEF, "haavoittuminen päättää yrityksen")
+	game.retry_ground()
+	check(task.health == 1.0 and target.state == "kierto" and kit.mag == 30, "uusi yritys alkaa täysillä varusteilla")
+	game.gear = Loadout.DEFAULT.duplicate(true)
 
 
 func _walk_to(game: Node3D, p: Vector3, near: float, run := false) -> void:

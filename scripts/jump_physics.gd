@@ -78,6 +78,8 @@ class Controls:
 	var run := false
 	var trick := false
 	var use := false
+	var aim := false
+	var fire := false
 
 	func _init(f := 0.0, t := 0.0, b := 0.0) -> void:
 		fwd = f

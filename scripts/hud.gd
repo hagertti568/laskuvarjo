@@ -192,6 +192,9 @@ func _draw_ground() -> void:
 	draw_rect(Rect2(24, 24, w, 46), PANEL)
 	_text(Vector2(42, 56), t.title(), 26, ORANGE, bold)
 	_bar(Vector2(24, 80), "Vartijoiden epäily", t.danger, RED if t.danger > 0.6 else ORANGE, "Hälytys" if t.chased() else ("Epäilee" if t.danger > 0.45 else ("Kyykyssä" if t.crouched else "Rauhallista")))
+	if t.kit.armed() or t.health < 1.0:
+		_bar(Vector2(24, 144), "Kunto", t.health, RED if t.health < 0.4 else GREEN, "Heikko" if t.health < 0.4 else "")
+	_draw_kit(t)
 	if t.busy != "":
 		var c := size * Vector2(0.5, 0.64)
 		draw_rect(Rect2(c + Vector2(-170, -34), Vector2(340, 62)), PANEL)
@@ -199,6 +202,55 @@ func _draw_ground() -> void:
 		draw_rect(Rect2(c + Vector2(-150, 6), Vector2(300, 10)), Color(1, 1, 1, 0.14))
 		draw_rect(Rect2(c + Vector2(-150, 6), Vector2(300 * t.progress, 10)), GREEN)
 	_draw_task_map(Rect2(size.x - 310, size.y - 330, 280, 280), t)
+
+
+## Tähtäin, kiikarin aukko, patruunat ja heitettävät.
+func _draw_kit(t: GroundTask) -> void:
+	var k: Arsenal = t.kit
+	var c := size * 0.5
+	if t.hurt > 0.0:
+		for i in 10: draw_rect(Rect2(i * 9.0, i * 9.0, size.x - i * 18.0, size.y - i * 18.0), Color(0.75, 0.04, 0.02, 0.32 * t.hurt * (1.0 - i / 10.0)), false, 9.0)
+	if k.scoped(): _draw_scope(c, k.glasses)
+	elif game.first_person and k.armed() and k.aim > 0.9: draw_circle(c, 2.6, RED)
+	elif k.armed() and k.aim > 0.4:
+		var gap := 5.0 + k.spread() * 700.0
+		var ray: Array = game.aim_ray()
+		var on: bool = not t.base.hit_guard(ray[0], ray[1], t.base.ray(ray[0], ray[1], k.item.range)).is_empty()
+		for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+			draw_line(c + d * gap, c + d * (gap + 13.0), Color(0, 0, 0, 0.6), 5.0)
+			draw_line(c + d * gap, c + d * (gap + 13.0), RED if on else SAND, 2.5)
+	if k.hit_time > 0.0:
+		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]: draw_line(c + d * 9.0, c + d * 19.0, Color.WHITE, 3.0)
+	var rows := []
+	if k.armed(): rows.append([k.item.name, "Lataa" if k.reloading > 0.0 else "%d / %d" % [k.mag, k.spare]])
+	if "harhautin" in k.gear: rows.append(["G  Harhautin", str(k.lures)])
+	if "savu" in k.gear: rows.append(["H  Savu", str(k.smokes)])
+	if rows.is_empty(): return
+	var h := 14.0 + rows.size() * 34.0
+	var p := Vector2(24, size.y - 30.0 - h)
+	draw_rect(Rect2(p, Vector2(270, h)), PANEL)
+	for i in rows.size():
+		_text(p + Vector2(16, 33 + i * 34), rows[i][0], 22, SAND)
+		_text(p + Vector2(254, 33 + i * 34), rows[i][1], 25, ORANGE if rows[i][1] != "0" else DIM, bold, HORIZONTAL_ALIGNMENT_RIGHT)
+
+
+func _draw_scope(c: Vector2, glasses: bool) -> void:
+	var r := size.y * 0.46
+	var holes := [c + Vector2(-r * 0.55, 0), c + Vector2(r * 0.55, 0)] if glasses else [c]
+	# Musta reunus piirretään pystykaistoina aukkojen ympärille
+	var step := 4.0
+	var x := 0.0
+	while x < size.x:
+		var open := 0.0
+		for h in holes: open = maxf(open, sqrt(maxf(0.0, r * r - pow(x + step * 0.5 - h.x, 2))))
+		draw_rect(Rect2(x, 0, step, c.y - open), Color.BLACK)
+		draw_rect(Rect2(x, c.y + open, step, size.y - c.y - open), Color.BLACK)
+		x += step
+	if glasses: return
+	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		draw_line(c + d * 7.0, c + d * r, Color(0, 0, 0, 0.9), 1.6)
+		draw_line(c + d * r * 0.45, c + d * r, Color(0, 0, 0, 0.95), 5.0)
+	draw_circle(c, 2.0, RED)
 
 
 func _draw_task_map(r: Rect2, t: GroundTask) -> void:
@@ -215,6 +267,7 @@ func _draw_task_map(r: Rect2, t: GroundTask) -> void:
 		var box := Rect2(a, (e - a).max(Vector2(2, 2))).intersection(r)
 		if box.has_area(): draw_rect(box, Color(0.46, 0.47, 0.38) if b[1] > 0.1 else Color(0.32, 0.33, 0.27))
 	for g in t.base.guards:
+		if g.state == "maassa": continue
 		var c: Vector2 = px.call(g.pos)
 		if not r.grow(-6).has_point(c): continue
 		var f := Vector2.from_angle(deg_to_rad(g.yaw) - PI * 0.5)

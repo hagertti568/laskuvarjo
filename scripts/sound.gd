@@ -76,6 +76,12 @@ func _ready() -> void:
 	_shot("cut", _burst(0.35, 0.60, 12.0, 1.2))
 	_shot("flap", _burst(1.6, 0.18, 1.6, 1.0))
 	_shot("collapse", _burst(1.5, 0.12, 2.4, 0.5))
+	_shot("shot", _bang(0.55, 0.62, 13.0, 1.5))
+	_shot("shot_far", _bang(0.7, 0.28, 9.0, 0.9))
+	_shot("shot_quiet", _bang(0.16, 0.35, 42.0, 0.55))
+	_shot("bolt", _tone(0.24, func(t: float) -> float: return randf_range(-1, 1) * 0.30 * (exp(-t * 130.0) + exp(-absf(t - 0.14) * 130.0))))
+	_shot("fall", _burst(0.45, 0.08, 10.0, 1.1))
+	_shot("hurt", _burst(0.25, 0.05, 16.0, 1.9))
 	_shot("thud", _burst(0.5, 0.05, 9.0, 1.6))
 	_shot("splash", _burst(1.3, 0.45, 3.2, 1.4))
 
@@ -262,6 +268,18 @@ func _tone(sec: float, f: Callable) -> PackedFloat32Array:
 	for i in out.size():
 		var edge := minf(1.0, minf(i, out.size() - i) / 120.0)
 		out[i] = f.call(float(i) / RATE) * edge
+	return out
+
+
+## Laukaus: terävä alku ja matala jyrähdys.
+func _bang(sec: float, k: float, decay: float, gain: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(int(sec * RATE))
+	var a := 0.0
+	for i in out.size():
+		var t := float(i) / RATE
+		a += (randf_range(-1, 1) - a) * k
+		out[i] = (a * exp(-t * decay) + sin(TAU * 95.0 * t) * exp(-t * decay * 1.6) * 0.5) * gain * minf(1.0, t * 900.0)
 	return out
 
 
