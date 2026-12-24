@@ -6,7 +6,22 @@ const RAMP_Z := 5.0
 const RAMP_LEN := 4.2
 const EXIT_Z := RAMP_Z + RAMP_LEN
 const FLOOR_FRONT := -9.2
+const CARGO_END := -5.45        ## Kuorma on tämän etupuolella, istuimet takana
+const CARGO_AISLE := 0.36       ## Käytävän puolileveys pelaajalle kuorman kohdalla
 const MODEL := preload("res://models/c130.glb")
+const CABIN := preload("res://models/cabin.glb")
+const LAMP_GAIN := 1.15
+const DAY_GAIN := 0.5
+const CABIN_LAYER := 2          ## Ruuman valo on laskettu valmiiksi, joten hyppääjien valot ohittavat tämän kerroksen
+
+## Ruuman pintakuviot: [normaalikartta, korkeus, toisto metrillä, lian määrä]
+const SURFACES := {
+	Vinyl = ["folds", 0.8, 0.9, 0.8], Quilt = ["quilt", 0.95, 1.4, 0.8], Frame = ["grit", 0.10, 1.6, 0.55],
+	Floor = ["floor", 0.9, 1.0, 0.5], Net = ["webbing", 0.7, 9.0, 0.5], Seat = ["weave", 0.8, 5.0, 0.6],
+	Tube = ["grit", 0.10, 1.6, 0.5], Belt = ["webbing", 0.7, 7.0, 0.6], Duct = ["folds", 0.6, 2.2, 0.6],
+	Steel = ["grit", 0.15, 1.6, 0.5], Tan = ["webbing", 0.6, 6.0, 0.6], Canvas = ["weave", 0.9, 5.0, 0.6],
+	Green = ["grit", 0.22, 1.4, 0.7], Wood = ["grit", 0.45, 1.2, 0.8],
+}
 
 var ramp_open := 0.0:
 	set(v):
@@ -16,8 +31,10 @@ var _ramp: Node3D
 var _ramp_model: MeshInstance3D
 static var _materials := {}
 var _door: Node3D
+var _lamp_glow: StandardMaterial3D
 var _props: Array[Node3D] = []
 var _lamps: Array[OmniLight3D] = []
+var _surfaces: Array[ShaderMaterial] = []
 var fill: OmniLight3D            ## Heikko valo kameran vieressä, jotta hyppääjien varusteet erottuvat
 var _signal: OmniLight3D
 var _daylight: OmniLight3D
@@ -52,12 +69,13 @@ func set_signal(state: int) -> void:
 func set_lamps(color: Color, energy: float, sky: Color, sky_energy: float) -> void:
 	_daylight.light_color = sky
 	_daylight_energy = sky_energy
-	_material("Lamp").emission = color
+	_lamp_glow.emission = color
+	for m in _surfaces: m.set_shader_parameter("lamp_light", color.srgb_to_linear() * energy * LAMP_GAIN)
 	fill.light_color = color.lerp(Color(1.0, 0.86, 0.72), 0.45)
 	fill.light_energy = 0.55
 	for l in _lamps:
 		l.light_color = color
-		l.light_energy = energy * 2.0
+		l.light_energy = energy * 3.2
 
 
 ## Runko, siivet, moottorit ja potkurit mallista (C-130 Transport, hjmediastudios, CC BY 3.0).
@@ -93,19 +111,7 @@ static func _material(id: String) -> Material:
 		"Prop Tip": m = MeshKit.mat(Color(0.65, 0.50, 0.06), 0.6)
 		"Red Light": m = MeshKit.glow_mat(Color(1.0, 0.06, 0.03), 3.0)
 		"Green Light": m = MeshKit.glow_mat(Color(0.05, 1.0, 0.2), 3.0)
-		"Lamp": m = MeshKit.glow_mat(Color(1.0, 0.87, 0.70), 0.35)
-		"Strut":
-			m = MeshKit.worn_metal(Color(0.20, 0.205, 0.19), 0.7, 0.2)
-			m.disable_ambient_light = true
-		"Interior":
-			m = MeshKit.quilted(Color(0.31, 0.335, 0.285))
-			m.uv1_scale = Vector3.ONE * 1.5
-			m.normal_scale = 0.32
-			m.cull_mode = BaseMaterial3D.CULL_DISABLED
-			m.disable_ambient_light = true      # hyppääjät piirtyvät rampin vastavaloon
-		"Interior Floor":
-			m = MeshKit.worn_metal(Color(0.13, 0.13, 0.12), 0.55, 0.4, 0.8)
-			m.disable_ambient_light = true
+		"Interior": m = MeshKit.worn_metal(Color(0.42, 0.44, 0.42), 0.7, 0.1)
 		_: m = MeshKit.mat(Color(0.05, 0.05, 0.05), 0.6, 0.3)
 	_materials[id] = m
 	return m
@@ -118,36 +124,26 @@ static func _paint(texture: Texture2D) -> StandardMaterial3D:
 	return m
 
 
+## Ruuma varusteineen ja valmiiksi laskettuine valoineen (tools/build_cabin.py).
 func _build_cabin() -> void:
-	# Matkustamon pinnat eivät saa taivaan hajavaloa, joten hyppääjät piirtyvät vastavaloon.
-	var rib := MeshKit.worn_metal(Color(0.11, 0.115, 0.105), 0.7, 0.3)
-	rib.disable_ambient_light = true
-	var floor_mat := MeshKit.worn_metal(Color(0.13, 0.13, 0.12), 0.55, 0.4, 0.8)
-	floor_mat.disable_ambient_light = true
-	var steel := MeshKit.mat(Color(0.30, 0.30, 0.29), 0.4, 0.7)
-	steel.disable_ambient_light = true
-	var crate := MeshKit.mat(Color(0.14, 0.15, 0.10), 0.8)
-	crate.disable_ambient_light = true
-
-	# Mallin katosta puuttuu kaistale etuosasta
-	MeshKit.box(self, Vector3(1.1, 0.04, 9.4), _material("Interior"), Vector3(0, 3.19, FLOOR_FRONT + 4.6))
-	MeshKit.box(self, Vector3(1.90, 0.03, RAMP_Z - FLOOR_FRONT), floor_mat, Vector3(0, -0.019, (RAMP_Z + FLOOR_FRONT) * 0.5))
+	var root: Node3D = CABIN.instantiate()
+	add_child(root)
+	_lamp_glow = MeshKit.glow_mat(Color(1.0, 0.87, 0.70), 2.2)
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		mi.layers = CABIN_LAYER
+		for k in mi.mesh.get_surface_count():
+			mi.set_surface_override_material(k, _cabin_material(mi.mesh.surface_get_material(k), mi.name == "Pinnat"))
+	_label("HAPPI", Vector3(-1.44, 1.86, -0.75), 90.0, 20)
+	_label("ENSIAPU", Vector3(1.340, 0.95, 3.66), -90.0, 26)
+	_label("OHJAAMO", Vector3(0, 2.12, -9.0), 0.0, 40)
 	for s in [-1.0, 1.0]:
-		MeshKit.rod(self, Vector3(s * 0.95, 0.012, FLOOR_FRONT), Vector3(s * 0.95, 0.012, RAMP_Z), 0.03, steel)
-		MeshKit.capsule(self, 0.09, 0.55, crate, Vector3(s * 1.58, 1.55, 4.1))
-		MeshKit.box(self, Vector3(0.30, 0.55, 0.65), crate, Vector3(s * 1.52, 1.0, 4.85))
-	add_child(CabinProps.new())
-	# Turvavyö aukon yli, roikkuu hieman kuten referenssikuvassa
-	for i in 8:
-		var a := -1.0 + i * 0.25
-		var b := a + 0.25
-		MeshKit.box(self, Vector3(0.44, 0.05, 0.012), rib, Vector3((a + b) * 0.5 * 1.68, 1.02 + 0.10 * pow((a + b) * 0.5, 2.0), 4.62), Vector3(0, 0, (b * b - a * a) * 0.1 / 0.42 * 57.3)).visible = absf(a + b) > 1.0
+		_label("LASKUVARJOT 4 KPL", Vector3(s * 0.604, 0.29, -7.96 if s < 0.0 else -6.2), -90.0 * s, 34)
 	# Pölyinen ilma, jossa rampilta tulevat valonsäteet näkyvät
 	var dust := FogVolume.new()
 	dust.size = Vector3(4.2, 4.0, 19.0)
 	dust.position = Vector3(0, 1.6, 0.6)
 	var dm := FogMaterial.new()
-	dm.density = 0.05
+	dm.density = 0.018
 	dm.albedo = Color(0.8, 0.8, 0.78)
 	dm.edge_fade = 0.2
 	dust.material = dm
@@ -157,26 +153,69 @@ func _build_cabin() -> void:
 		l.position = Vector3(0, 2.75, z)
 		l.omni_range = 7.5
 		l.omni_attenuation = 1.3
+		l.light_cull_mask = ~CABIN_LAYER
 		add_child(l)
 		_lamps.append(l)
 	fill = OmniLight3D.new()
 	fill.omni_range = 5.5
 	fill.omni_attenuation = 0.8
 	fill.light_specular = 0.25
+	fill.light_cull_mask = ~CABIN_LAYER
 	add_child(fill)
 	_daylight = OmniLight3D.new()
 	_daylight.position = Vector3(0, 1.9, 9.6)
 	_daylight.omni_range = 13.0
 	_daylight.omni_attenuation = 0.9
 	_daylight.light_specular = 0.6
+	_daylight.light_cull_mask = ~CABIN_LAYER
 	add_child(_daylight)
 	_signal = OmniLight3D.new()
 	_signal.position = Vector3(1.35, 2.2, 5.0)
 	_signal.omni_range = 4.5
 	add_child(_signal)
-	MeshKit.box(self, Vector3(0.10, 0.34, 0.20), rib, Vector3(1.66, 2.1, 5.15))
+	MeshKit.box(self, Vector3(0.10, 0.34, 0.20), MeshKit.mat(Color(0.12, 0.12, 0.12)), Vector3(1.66, 2.1, 5.15))
 	_signal_red = MeshKit.sphere(self, 0.06, MeshKit.glow_mat(Color(1, 0.05, 0.02), 6.0), Vector3(1.60, 2.19, 5.15))
 	_signal_green = MeshKit.sphere(self, 0.06, MeshKit.glow_mat(Color(0.05, 1, 0.15), 6.0), Vector3(1.60, 2.02, 5.15))
+
+
+func _cabin_material(source: StandardMaterial3D, mapped: bool) -> Material:
+	var id := source.resource_name
+	match id:
+		"Lamp": return _lamp_glow
+		"GlowRed": return MeshKit.glow_mat(Color(1.0, 0.10, 0.04), 1.6)
+		"GlowGreen": return MeshKit.glow_mat(Color(0.2, 1.0, 0.35), 1.2)
+	var look: Array = SURFACES.get(id, ["grit", 0.12, 1.5, 0.45])
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/cabin.gdshader")
+	var bumps: Texture2D
+	match look[0]:
+		"floor": bumps = preload("res://models/cabin_floor_n.png")
+		"folds": bumps = TextureKit.folds()
+		"quilt": bumps = TextureKit.quilt()
+		"weave": bumps = TextureKit.weave()
+		"webbing": bumps = TextureKit.webbing()
+		_: bumps = TextureKit.grit()
+	var values := {paint = source.albedo_color, rough = source.roughness, metal = source.metallic, bumps = bumps, depth = look[1], repeat = look[2],
+			dirt = look[3], mapped = mapped, planks = id == "Floor", grime = TextureKit.grunge(), floor_color = preload("res://models/cabin_floor.png"),
+			lamp_map = preload("res://models/cabin_lamp.webp"), day_map = preload("res://models/cabin_day.webp")}
+	for k in values: m.set_shader_parameter(k, values[k])
+	_surfaces.append(m)
+	return m
+
+
+func _label(text: String, pos: Vector3, yaw: float, size: int) -> void:
+	var l := Label3D.new()
+	l.text = text
+	l.font = preload("res://fonts/otsikko.woff2")
+	l.font_size = size
+	l.outline_size = 0
+	l.pixel_size = 0.0022
+	l.modulate = Color(0.62, 0.60, 0.52)
+	l.shaded = true
+	l.double_sided = false
+	l.position = pos
+	l.rotation_degrees.y = yaw
+	add_child(l)
 
 
 func _build_ramp() -> void:
@@ -222,6 +261,7 @@ func _update_ramp() -> void:
 	_ramp.rotation_degrees.x = lerpf(-24.0, 0.0, k)
 	_door.rotation_degrees.x = lerpf(-16.0, -1.0, k)
 	_daylight.light_energy = _daylight_energy * k
+	for m in _surfaces: m.set_shader_parameter("day_light", _daylight.light_color.lerp(Color.WHITE, 0.6).srgb_to_linear() * _daylight_energy * k * DAY_GAIN)
 	var i := 0
 	for s in [-1.0, 1.0]:
 		var foot: Vector3 = _ramp.transform * Vector3(s * 1.22, 0.05, 3.3)

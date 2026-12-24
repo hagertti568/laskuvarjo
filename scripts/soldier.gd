@@ -39,6 +39,8 @@ var walk_speed := 0.0
 var _phase := 0.0
 var _stride := 0.0              # kävelyn voimakkuus 0..1, pehmennetty
 var _time := 0.0
+var _fall_clock := 0.0          # jokaisella hyppääjällä oma rytmi
+var _sway := [Vector2.ZERO, Vector2.ZERO]   # reiden ja säären poikkeama asennosta
 var _spine: Node3D
 var _head: Node3D
 var _ruck: Node3D                # varustereppu lantion alla
@@ -81,6 +83,7 @@ var head_visible := true:
 func _ready() -> void:
 	_time = randf() * 10.0
 	_phase = randf() * TAU
+	_fall_clock = randf() * 20.0
 	process_priority = 100          # luut päivitetään, kun peli on ensin kääntänyt nivelet
 	var black := MeshKit.mat(Color(0.03, 0.03, 0.03), 0.75)
 	var strap := MeshKit.fabric(Color(0.09, 0.09, 0.07), 9.0)
@@ -223,6 +226,7 @@ func _bind_bones() -> void:
 
 
 func _process(dt: float) -> void:
+	_fall_clock += dt
 	if not is_visible_in_tree(): return
 	# Taakse heilahtava reisi työntää varustereppua edellään, muuten se roikkuu suorassa
 	var back := minf(0.0, minf(_legs[0].rotation.x, _legs[1].rotation.x))
@@ -264,8 +268,8 @@ func pose(id: String, k: float, blend_to := "", blend := 0.0) -> void:
 		_turn(_fores[i], p.fore.lerp(q.fore, blend) * side, k)
 		_turn(_hands[i], Vector3(0, s * lerpf(p.hand, q.hand, blend), 0), k)
 		_grip(i, lerpf(p.grip, q.grip, blend), k)
-		_turn(_legs[i], p.leg.lerp(q.leg, blend) * side, k)
-		_turn(_shins[i], p.shin.lerp(q.shin, blend) * side, k)
+		_turn(_legs[i], (p.leg.lerp(q.leg, blend) + Vector3(_sway[i].x, 0, 0)) * side, k)
+		_turn(_shins[i], (p.shin.lerp(q.shin, blend) + Vector3(_sway[i].y, 0, 0)) * side, k)
 		_turn(_feet[i], Vector3(lerpf(p.foot, q.foot, blend), 0, 0), k)
 	_turn(_spine, Vector3(lerpf(p.spine, q.spine, blend), 0, 0), k)
 
@@ -336,10 +340,22 @@ func hold_toggles(left: float, right: float, k: float) -> void:
 
 
 ## Vapaapudotus: kädet pään sivuilla ilmavirtaa vasten, liu'ussa taakse lantiolle.
-func fall_arms(track: float, k: float) -> void:
+## Vapaapudotus vatsallaan: hyppääjä hakee tasapainoa, joten kädet ja jalat eivät ole symmetrisesti.
+func free_fall(track: float, turn: float, k: float) -> void:
+	var t := _fall_clock
+	var loose := 1.0 - track
 	for i in 2:
 		var s := -1.0 if i == 0 else 1.0
-		_reach(i, Vector3(0.37, 0.80, -0.15).lerp(Vector3(0.40, -0.04, 0.02), track) * Vector3(s, 1, 1), Vector3(s, -0.15, 0.1), k)
+		_sway[i] = Vector2(0.20 * sin(t * 0.37 + i * 2.2) + 0.10 * s, -0.42 * (0.5 + 0.5 * sin(t * 0.51 + i * 1.9)) - 0.12 * s) * loose
+	pose("fall", k, "track", track)
+	for i in 2:
+		var s := -1.0 if i == 0 else 1.0
+		# Toinen käsi ojentuu pitkälle, toinen pysyy koukussa. Käännöksessä sisäkäsi painuu alas.
+		var w := smoothstep(0.15, 0.85, 0.5 + 0.5 * sin(t * 0.42 + i * 2.4 + 1.2))
+		var box := Vector3(0.37, 0.78, -0.15).lerp(Vector3(0.63, 0.60, -0.17), w)
+		box.z -= maxf(0.0, turn * s) * 0.22
+		_reach(i, box.lerp(Vector3(0.40, -0.04, 0.02), track) * Vector3(s, 1, 1), Vector3(s, -0.15, 0.1), k)
+	_sway = [Vector2.ZERO, Vector2.ZERO]
 
 
 ## Kahden luun käänteiskinematiikka: ranne pisteeseen target (selkärangan koordinaateissa).

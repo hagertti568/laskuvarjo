@@ -1,14 +1,16 @@
 class_name Missions
 ## Tehtävät ja valaistus. Lisää uusi tehtävä kopioimalla yksi lohko listaan.
+## coast = aavikkorannikko: suunta sisämaahan ja maalialueen etäisyys rannasta.
 ## Korkeudet ja etäisyydet metreinä, tuuli m/s, suunnat asteina.
 
 const LIST: Array[Dictionary] = [
 	{
 		id = "koulutus", type = "Peruskurssi", name = "Koulutushyppy",
-		brief = "Päivähyppy 4 000 metristä. Opettele poistuminen rampilta, vapaapudotus ja laskeutuminen maalimerkille.",
+		brief = "Päivähyppy 4 000 metristä aavikkorannikolla. Opettele poistuminen, vapaapudotus ja laskeutuminen.",
 		alt = 4000.0, heading = 20.0, distance = 0.0, open_window = [800.0, 1600.0], open_call = 1300.0,
 		wind = {low = 3.0, high = 12.0, to = 60.0, veer = 25.0}, seed = Vector2(3.2, 11.7),
-		light = "day", snow = 0.0, cloud_alt = 2300.0, cover = 0.45, cloud_thick = 600.0, radars = [], radar_floor = 0.0,
+		coast = {inland = 285.0, distance = 1900.0},
+		light = "coast", snow = 0.0, cloud_alt = 2300.0, cover = 0.27, cloud_thick = 450.0, radars = [], radar_floor = 0.0,
 	},
 	{
 		id = "halo", type = "HALO", name = "Yön varjo",
@@ -29,17 +31,23 @@ const LIST: Array[Dictionary] = [
 ]
 
 ## sun_side = auringon suunta koneen perän suhteen, jotta ramppi avautuu vastavaloon.
+## haze = kaukaisen maan sininen utu (oletus sama kuin horizon), saturation = värikylläisyys.
 const LIGHTS := {
+	coast = {sun_side = 38.0, sun_height = 40.0, sun = Color(1.0, 0.95, 0.86), sun_energy = 2.3,
+		ambient = Color(0.52, 0.66, 0.88), ambient_energy = 0.55, zenith = Color(0.09, 0.25, 0.52), horizon = Color(0.62, 0.76, 0.88),
+		haze = Color(0.42, 0.58, 0.76), saturation = 0.95,
+		fog = 0.000046, mist = 0.00008, exposure = 1.0, night = 0.0, stars = 0.0, glow = 0.35, disc = 14.0,
+		cloud_lit = Color(1.0, 0.98, 0.95), cloud_shade = Color(0.52, 0.62, 0.74), lamp = Color(1.0, 0.98, 0.945), lamp_energy = 0.9},
 	day = {sun_side = 20.0, sun_height = 21.0, sun = Color(1.0, 0.89, 0.72), sun_energy = 2.0,
 		ambient = Color(0.58, 0.68, 0.84), ambient_energy = 0.60, zenith = Color(0.19, 0.34, 0.56), horizon = Color(0.76, 0.79, 0.80),
 		fog = 0.000036, mist = 0.00022, exposure = 1.0, night = 0.0, stars = 0.0, glow = 0.50, disc = 14.0,
-		cloud_lit = Color(1.0, 0.96, 0.89), cloud_shade = Color(0.50, 0.56, 0.65), lamp = Color(1.0, 0.90, 0.72), lamp_energy = 0.6},
+		cloud_lit = Color(1.0, 0.96, 0.89), cloud_shade = Color(0.50, 0.56, 0.65), lamp = Color(1.0, 0.98, 0.945), lamp_energy = 0.9},
 	night = {sun_side = -24.0, sun_height = 25.0, sun = Color(0.62, 0.74, 1.0), sun_energy = 0.20,
 		ambient = Color(0.30, 0.42, 0.66), ambient_energy = 0.13, zenith = Color(0.026, 0.042, 0.085), horizon = Color(0.13, 0.17, 0.25),
 		fog = 0.000040, mist = 0.00050, exposure = 1.25, night = 1.0, stars = 0.9, glow = 0.16, disc = 3.0,
-		cloud_lit = Color(0.36, 0.42, 0.54), cloud_shade = Color(0.075, 0.10, 0.16), lamp = Color(1.0, 0.34, 0.24), lamp_energy = 0.85},
+		cloud_lit = Color(0.36, 0.42, 0.54), cloud_shade = Color(0.075, 0.10, 0.16), lamp = Color(1.0, 0.30, 0.20), lamp_energy = 0.62},
 	dawn = {sun_side = 15.0, sun_height = 8.0, sun = Color(1.0, 0.68, 0.40), sun_energy = 2.0,
 		ambient = Color(0.50, 0.58, 0.80), ambient_energy = 0.50, zenith = Color(0.20, 0.31, 0.50), horizon = Color(0.88, 0.71, 0.60),
 		fog = 0.000034, mist = 0.00075, exposure = 1.0, night = 0.35, stars = 0.0, glow = 0.55, disc = 14.0,
-		cloud_lit = Color(1.0, 0.83, 0.67), cloud_shade = Color(0.40, 0.44, 0.58), lamp = Color(1.0, 0.38, 0.26), lamp_energy = 0.8},
+		cloud_lit = Color(1.0, 0.83, 0.67), cloud_shade = Color(0.40, 0.44, 0.58), lamp = Color(1.0, 0.36, 0.24), lamp_energy = 0.62},
 }

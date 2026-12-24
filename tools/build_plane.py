@@ -1,10 +1,11 @@
 """Muuntaa C-130 Transport -mallin (hjmediastudios, CC BY 3.0) pelin koneeksi (models/c130.glb).
 
-    python build_plane.py "HJ Media Studios - C130 Transport.blend" c130.glb
+    python build_plane.py "HJ Media Studios - C130 Transport.blend" c130.glb tail.glb
 
 Vaatii Python-paketit bpy ja numpy. Laskutelineet jätetään pois ja luukut suljetaan,
 potkurit ja ramppi jäävät omiksi osikseen ja kone skaalataan niin, että lattia on y = 0
 ja rampin sarana origossa (scripts/aircraft.gd siirtää sen paikalleen). Blenderin -Y on nokan suunta.
+Matkustamosta otetaan vain rampin yläpuolinen sisäpinta (tail.glb), jonka build_cabin.py liittää ruumaan.
 """
 import math
 import sys
@@ -13,7 +14,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-SOURCE, OUT = sys.argv[1:3]
+SOURCE, OUT, TAIL = sys.argv[1:4]
 SCALE = 4.2
 HINGE = np.array([0.0, 0.977, 0.222])     # rampin sarana mallin mitoissa
 RAMP_SHORTEN = 0.61          # rampin takaosa on oikeassa koneessa erillinen ovi
@@ -85,7 +86,9 @@ def main():
             parts = [(node, np.ones(len(t), bool))]
         else:
             cabin = np.isin(mat, CABIN)
-            parts = [("Airframe", ~cabin), ("Cabin", cabin)]
+            mid = v[t].mean(1)
+            inside = cabin & (np.abs(mid[:, 0]) < 2.1)
+            parts = [("Airframe", ~inside), ("Tail", inside & (mat == "Interior") & (mid[:, 1] > -0.02))]
         for node, keep in parts:
             if keep.any():
                 g = groups.setdefault(node, {"o": origin, "v": [], "t": [], "uv": [], "m": [], "n": 0})
@@ -113,7 +116,10 @@ def main():
         me.shade_smooth()
         me.set_sharp_from_angle(angle=math.radians(35))
         print(node, len(t), np.round(o.location, 2), v.min(0).round(2), v.max(0).round(2), sorted(slot))
-    bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_animations=False, export_yup=True)
+    for path, tail in ((TAIL, True), (OUT, False)):
+        for o in bpy.data.objects:
+            o.select_set((o.name == "Tail") == tail)
+        bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_animations=False, export_yup=True, use_selection=True)
 
 
 main()

@@ -13,7 +13,7 @@ Sotilaallinen laskuvarjopeli Godotilla. Hypyt lähtevät C-130-tyyppisen kuljetu
 
 | Tehtävä | Korkeus | Idea |
 | --- | --- | --- |
-| Koulutushyppy | 4 000 m | Päivähyppy, jossa opetellaan ohjaus |
+| Koulutushyppy | 4 000 m | Päivähyppy aavikkorannikolla, jossa opetellaan ohjaus |
 | HALO: Yön varjo | 9 000 m | Pitkä vapaapudotus yöllä, varjo auki vasta alle 1 500 metrissä |
 | HAHO: Pitkä liito | 8 200 m | Varjo auki heti, 17 km liitoa kahden tutkan ohi talviaamuna |
 
@@ -47,7 +47,7 @@ Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukoval
 - `scripts/game.gd`: pelin kulku, kamera ja ryhmän muut hyppääjät.
 - `scripts/intro.gd`: alkukohtauksen ajoitus, kuvakulmat, istumapaikat ja käsimerkit.
 - `scripts/aircraft.gd`, `soldier.gd`, `parachute.gd`: kone, hyppääjät ja varjo. Liikkeet lasketaan koodissa.
-- `scripts/cabin_props.gd`: ruuman istuimet, kuorma, putket ja muut varusteet.
+- `tools/build_cabin.py`: ruuman istuimet, kuorma, putket ja muut varusteet. Skripti rakentaa mallin `models/cabin.glb` ja laskee siihen valot valmiiksi.
 - `models/`: koneen ja hyppääjän 3D-mallit pelin muodossa. `tools/` sisältää skriptit, joilla ne on tehty alkuperäisistä Blender-tiedostoista.
 - `scripts/world.gd` ja `shaders/`: maasto, puut, talot, taivas ja tilavuuspilvet.
 - `scripts/texture_kit.gd` ja `mesh_kit.gd`: pintatekstuurit ja materiaalit, jotka luodaan käynnistyksessä.

@@ -1,5 +1,6 @@
 // Sama maasto kuin scripts/terrain_math.gd. Jos muutat toista, muuta myös toinen.
 uniform vec2 seed_offset = vec2(0.0);
+uniform vec4 coast = vec4(0.0);   // rannikko: suunta sisämaahan (xz), maalialueen etäisyys rannasta (m), päällä 0/1
 
 float hash2(ivec2 p) {
 	uint n = uint(p.x) * 1597334677u ^ uint(p.y) * 3812015801u;
@@ -30,14 +31,25 @@ float fbm(vec2 p, int octaves) {
 	return s;
 }
 
+// Aavikkorannikko: loiva ranta, hiekkasärkät ja jokisuiston uomat.
+float coast_height(vec2 p) {
+	float e = dot(p, coast.xy) + coast.z + (fbm(p / 7000.0 + seed_offset, 4) - 0.43) * 9000.0;
+	float h = e > 0.0 ? 45.0 * e / (e + 9000.0) : max(e * 0.007, -60.0);
+	h += (fbm(p / 1900.0 + seed_offset + 5.0, 4) - 0.46) * 34.0 * smoothstep(-5000.0, 400.0, e);
+	vec2 q = p / 2900.0 + (vec2(vnoise(p / 1500.0), vnoise(p / 1500.0 + 30.0)) - 0.5) * 0.9;
+	float arm = 1.0 - smoothstep(0.012, 0.075, abs(vnoise(q + seed_offset + 60.0) - 0.5));
+	return h - arm * 15.0 * smoothstep(-3500.0, -500.0, e) * (1.0 - smoothstep(2500.0, 7000.0, e));
+}
+
 float raw_height(vec2 p) {
-	float h = (fbm(p / 5200.0 + seed_offset, 5) - 0.43) * 560.0;
+	float h = coast.w > 0.5 ? coast_height(p) : (fbm(p / 5200.0 + seed_offset, 5) - 0.43) * 560.0;
 	return mix(14.0, h, smoothstep(350.0, 1300.0, length(p)));
 }
 
 float forest_at(vec2 p, float h) {
 	float f = fbm(p / 1400.0 + 9.3 + seed_offset, 3);
 	float edge = length(p) + (vnoise(p / 60.0) - 0.5) * 90.0;
+	f -= coast.w * 0.17;               // rannikolla vain pensaslaikkuja
 	return smoothstep(0.40, 0.46, f) * smoothstep(230.0, 330.0, edge) * smoothstep(1.0, 4.0, h);
 }
 
@@ -47,7 +59,8 @@ const float HOUSE_CELL = 62.0;
 vec3 house_at(ivec2 id) {
 	vec2 p = (vec2(id) + 0.25 + 0.5 * vec2(hash2(id + 11), hash2(id + 23))) * HOUSE_CELL;
 	float village = smoothstep(0.62, 0.78, vnoise(p / 2300.0 + 5.0 + seed_offset));
-	float on = max(step(hash2(id + 77), village * 0.42), step(0.988, hash2(id + 99)));
+	village *= 1.0 - 0.75 * coast.w;
+	float on = max(step(hash2(id + 77), village * 0.42), step(0.988 + 0.0105 * coast.w, hash2(id + 99)));
 	if (on < 0.5 || length(p) < 480.0) return vec3(p, 0.0);
 	float h = raw_height(p);
 	if (h < 3.0 || forest_at(p, h) > 0.35) return vec3(p, 0.0);

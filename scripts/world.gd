@@ -44,6 +44,8 @@ func _ready() -> void:
 func setup(m: Dictionary, radars: Array) -> void:
 	var l: Dictionary = Missions.LIGHTS[m.light]
 	TerrainMath.seed_offset = m.seed
+	TerrainMath.coast = Vector4.ZERO
+	if m.has("coast"): TerrainMath.set_coast(m.coast.inland, m.coast.distance)
 	var az := JumpPhysics.heading_vec(m.heading + 180.0 + l.sun_side)
 	var el := deg_to_rad(l.sun_height)
 	sun_dir = (az * cos(el) + Vector3.UP * sin(el)).normalized()
@@ -55,14 +57,15 @@ func setup(m: Dictionary, radars: Array) -> void:
 		_sky_mat.set_shader_parameter(k[0], k[1])
 	env.ambient_light_color = l.ambient
 	env.ambient_light_energy = l.ambient_energy
-	env.fog_light_color = l.horizon
+	env.fog_light_color = l.get("haze", l.horizon)
 	env.fog_density = l.fog
 	env.tonemap_exposure = l.exposure
+	env.adjustment_saturation = l.get("saturation", 0.86)
 	base_exposure = l.exposure
 	var ground: Array[ShaderMaterial] = [_tree_mat, _birch_mat, _house_mat, _grass_mat]
 	for t in _terrain: ground.append(t.material_override)
 	for g in ground:
-		for k in [["seed_offset", m.seed], ["snow", m.snow], ["night", l.night], ["sun_dir", sun_dir], ["cloud_alt", m.cloud_alt], ["cover", m.cover]]:
+		for k in [["seed_offset", m.seed], ["coast", TerrainMath.coast], ["snow", m.snow], ["night", l.night], ["sun_dir", sun_dir], ["cloud_alt", m.cloud_alt], ["cover", m.cover]]:
 			g.set_shader_parameter(k[0], k[1])
 	for k in [["bottom", m.cloud_alt - m.cloud_thick * 0.5], ["thickness", m.cloud_thick], ["cover", m.cover], ["sun_dir", sun_dir], ["sun_color", l.sun],
 			["lit", l.cloud_lit], ["shade", l.cloud_shade], ["horizon", l.horizon], ["glow", l.glow], ["fog", l.fog], ["mist", l.mist]]:

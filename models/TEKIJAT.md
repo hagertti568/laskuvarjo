@@ -5,8 +5,8 @@
 - Tekijä: hjmediastudios
 - Lähde: https://blendswap.com/blend/8504
 - Lisenssi: ladatun tiedoston mukaan [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), mallin sivulla [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Tekijä pitää mainita aina, kun peliä jaetaan.
-- Tiedostot: `c130.glb`, `c130_fuselage.png`, `c130_wings.png`, `c130_engine.png`
-- Muutokset: skaalattu, laskutelineet poistettu ja luukut suljettu, ramppi lyhennetty, moottoreita ja potkureita kevennetty, tekstuurit pienennetty ja materiaalit tehty uudelleen. Istuimet, valot, rampin levyt ja takaovi on tehty peliin erikseen.
+- Tiedostot: `c130.glb`, `c130_fuselage.png`, `c130_wings.png`, `c130_engine.png` ja rampin yläpuolinen sisäpinta mallissa `cabin.glb`
+- Muutokset: skaalattu, laskutelineet poistettu ja luukut suljettu, ramppi lyhennetty, moottoreita ja potkureita kevennetty, tekstuurit pienennetty ja materiaalit tehty uudelleen. Ruuma varusteineen, rampin levyt ja takaovi on tehty peliin erikseen.
 
 ## military_character_kit_1.1
 

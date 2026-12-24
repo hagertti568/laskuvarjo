@@ -5,6 +5,7 @@ class_name TerrainMath
 
 const DZ_HEIGHT := 14.0  ## Maalialueen korkeus merenpinnasta (m)
 static var seed_offset := Vector2.ZERO
+static var coast := Vector4.ZERO   ## Rannikko: suunta sisämaahan (x, z), maalialueen etäisyys rannasta (m), päällä 0/1
 
 
 static func hash2(x: int, y: int) -> float:
@@ -34,10 +35,26 @@ static func fbm(p: Vector2, octaves: int) -> float:
 	return sum
 
 
+## Aavikkorannikko maalialueen vieressä. inland = suunta sisämaahan asteina.
+static func set_coast(inland: float, distance: float) -> void:
+	var d := JumpPhysics.heading_vec(inland)
+	# Rantaviiva mutkittelee, joten mutkan osuus origossa vähennetään etäisyydestä
+	coast = Vector4(d.x, d.z, distance - (fbm(seed_offset, 4) - 0.43) * 9000.0, 1.0)
+
+
+static func _coast_height(p: Vector2) -> float:
+	var e := p.x * coast.x + p.y * coast.y + coast.z + (fbm(p / 7000.0 + seed_offset, 4) - 0.43) * 9000.0
+	var h := 45.0 * e / (e + 9000.0) if e > 0.0 else maxf(e * 0.007, -60.0)
+	h += (fbm(p / 1900.0 + seed_offset + Vector2(5, 5), 4) - 0.46) * 34.0 * smoothstep(-5000.0, 400.0, e)
+	var q := p / 2900.0 + (Vector2(vnoise(p / 1500.0), vnoise(p / 1500.0 + Vector2(30, 30))) - Vector2(0.5, 0.5)) * 0.9
+	var arm := 1.0 - smoothstep(0.012, 0.075, absf(vnoise(q + seed_offset + Vector2(60, 60)) - 0.5))
+	return h - arm * 15.0 * smoothstep(-3500.0, -500.0, e) * (1.0 - smoothstep(2500.0, 7000.0, e))
+
+
 ## Korkeus ilman vedenpintaa: alle nollan oleva maa on järveä.
 static func raw_height(x: float, z: float) -> float:
 	var p := Vector2(x, z)
-	var h := (fbm(p / 5200.0 + seed_offset, 5) - 0.43) * 560.0
+	var h := _coast_height(p) if coast.w > 0.5 else (fbm(p / 5200.0 + seed_offset, 5) - 0.43) * 560.0
 	return lerpf(DZ_HEIGHT, h, smoothstep(350.0, 1300.0, p.length()))
 
 
@@ -48,6 +65,6 @@ static func ground(x: float, z: float) -> float:
 ## Metsän peitto 0..1. Maalialueella on aukea.
 static func forest(x: float, z: float) -> float:
 	var p := Vector2(x, z)
-	var f := fbm(p / 1400.0 + Vector2(9.3, 9.3) + seed_offset, 3)
+	var f := fbm(p / 1400.0 + Vector2(9.3, 9.3) + seed_offset, 3) - coast.w * 0.17
 	var edge := p.length() + (vnoise(p / 60.0) - 0.5) * 90.0
 	return smoothstep(0.40, 0.46, f) * smoothstep(230.0, 330.0, edge) * smoothstep(1.0, 4.0, raw_height(x, z))

@@ -15,7 +15,7 @@ void vertex() {
 	vec2 p = (vec2(id) + vec2(hash2(id), hash2(id + 71))) * spacing;
 	float h = raw_height(p);
 	float edge = 1.0 - smoothstep(0.6, 0.98, length(p - center) / (float(side) * spacing * 0.5));
-	float s = (0.5 + 0.9 * hash2(id + 13)) * edge * step(0.5, h) * mix(1.0, step(0.72, hash2(id + 9)), snow);
+	float s = (0.5 + 0.9 * hash2(id + 13)) * edge * step(0.5, h) * mix(1.0, step(0.72, hash2(id + 9)), max(snow, coast.w * 0.95));
 	float a = hash2(id + 5) * 6.283;
 	tip = VERTEX.y / 0.42;
 	vec3 v = VERTEX * s;
@@ -28,7 +28,7 @@ void vertex() {
 
 void fragment() {
 	vec3 c = mix(vec3(0.105, 0.125, 0.048), vec3(0.24, 0.215, 0.105), tint * 0.8);
-	c = mix(c, vec3(0.34, 0.28, 0.17), snow);
+	c = mix(c, vec3(0.34, 0.28, 0.17), max(snow, coast.w));
 	ALBEDO = c * (0.45 + 0.75 * clamp(tip, 0.0, 1.0));
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.05;

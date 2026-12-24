@@ -568,10 +568,10 @@ func _step_cabin(dt: float, c: JumpPhysics.Controls) -> void:
 		_face = lerp_angle(_face, atan2(-move.x, move.z), 1.0 - exp(-dt * 9.0))
 	if first_person and not _auto_run: _face = a
 	var limit_x := 0.78 if _local.z < Aircraft.RAMP_Z else 1.05
-	if _local.z < CabinProps.CARGO_END:
+	if _local.z < Aircraft.CARGO_END:
 		# Kuorman väliin mahtuu vain keskeltä: leveämmältä kävellessä kuorma pysäyttää.
-		if absf(_local.x) > CabinProps.CARGO_AISLE + 0.12: _local.z = CabinProps.CARGO_END
-		else: limit_x = CabinProps.CARGO_AISLE
+		if absf(_local.x) > Aircraft.CARGO_AISLE + 0.12: _local.z = Aircraft.CARGO_END
+		else: limit_x = Aircraft.CARGO_AISLE
 	_local.x = clampf(_local.x, -limit_x, limit_x)
 	var end := Aircraft.EXIT_Z + 0.4
 	if aircraft.ramp_open < 1.0: end = Aircraft.RAMP_Z - 0.6
@@ -754,7 +754,7 @@ func _step_team_cabin(t: Dictionary, dt: float) -> void:
 
 
 func _slot_pos(i: int, canopy: bool) -> Vector3:
-	var o: Vector3 = [Vector3(-7, 1.5, -9), Vector3(8, -1.0, -12), Vector3(-6, 3.0, 6)][i]
+	var o: Vector3 = [Vector3(-5.5, -7.5, -8), Vector3(-9, -14.0, -11), Vector3(6.5, -9.0, -12)][i]
 	if canopy: o = [Vector3(-34, 6, -46), Vector3(38, -9, -62), Vector3(-26, 20, 40)][i]
 	return jumper.pos + Basis(Vector3.UP, -deg_to_rad(jumper.heading)) * o
 
@@ -919,13 +919,17 @@ func _view_air(dt: float) -> void:
 	var open := smoothstep(0.0, 1.0, j.inflate) if canopy else 0.0
 	var target_heading := j.heading + _look.x
 	_cam_heading += JumpPhysics.angle_diff(target_heading, _cam_heading) * (1.0 - exp(-dt * (5.0 if _look_idle > 0.4 else 14.0)))
-	var pitch := deg_to_rad(clampf(lerpf(-24.0, -13.0, open) + _look.y + 26.0 * (1.0 - smoothstep(2.6, 7.0, _air_time)) * (1.0 - open), -85.0, 40.0))
+	var pitch := deg_to_rad(clampf(lerpf(-33.0, -13.0, open) + _look.y + 26.0 * (1.0 - smoothstep(2.6, 7.0, _air_time)) * (1.0 - open), -85.0, 40.0))
 	var h := deg_to_rad(_cam_heading)
 	var dir := Vector3(sin(h) * cos(pitch), sin(pitch), -cos(h) * cos(pitch))
-	var dist := lerpf(4.6, 15.5, open)
+	var dist := lerpf(3.3, 15.5, open)
 	if state == State.LANDED or state == State.DEBRIEF: dist = lerpf(15.5, 6.5, smoothstep(0.0, 2.5, _landed_time))
-	var focus := j.pos + Vector3.UP * lerpf(0.55, 3.0, open if state == State.AIR else 0.2)
+	var focus := j.pos + Vector3.UP * lerpf(0.30, 3.0, open if state == State.AIR else 0.2)
 	var pos := focus - dir * dist
+	# Vapaapudotuksessa kamera on lähellä olan yläpuolella, jotta hyppääjä ei peitä maata
+	var beside := Vector3(cos(h), 0, sin(h)) * 0.75 * (1.0 - open)
+	pos += beside
+	focus += beside * 0.55
 	if not canopy:
 		var shake := clampf(j.vel.length() / 90.0, 0.0, 1.0) * 0.018
 		pos += Vector3(sin(_air_time * 47.0), sin(_air_time * 53.0), sin(_air_time * 41.0)) * shake
@@ -976,8 +980,7 @@ func _pose_jumper(body: Soldier, wing: Parachute, j: JumpPhysics.Jumper, dt: flo
 		elif body == player and _leap > 0.3 and j.time < 0.45:
 			body.pose("leap", 1.0 - exp(-dt * 12.0))
 		else:
-			body.pose("fall", k, "track", clampf(j.track, 0.0, 1.0))
-			body.fall_arms(clampf(j.track, 0.0, 1.0), k)
+			body.free_fall(clampf(j.track, 0.0, 1.0), j.turn, k)
 		body.show_toggles(false)
 		body.flutter(j.time, 1.0)
 		wing.visible = false

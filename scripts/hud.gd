@@ -36,6 +36,7 @@ func build_map(from: Vector3, snow: float) -> void:
 				var col := Color(0.36, 0.39, 0.25).lerp(Color(0.19, 0.25, 0.15), TerrainMath.forest(p.x, p.y))
 				if snow > 0.5: col = col.lerp(Color(0.72, 0.75, 0.76), 0.45)
 				col = col.lightened(clampf(h / 900.0, 0.0, 0.25))
+				if TerrainMath.coast.w > 0.5: col = Color(0.62, 0.54, 0.42).lerp(Color(0.38, 0.36, 0.25), clampf(h / 60.0, 0.0, 1.0))
 				if h < 0.0: col = Color(0.16, 0.30, 0.38)
 				img.set_pixel(x, y, col)
 		_maps.append([ImageTexture.create_from_image(img), Rect2(c - Vector2.ONE * size * 0.5, Vector2.ONE * size)])

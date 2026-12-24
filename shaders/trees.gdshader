@@ -21,7 +21,7 @@ void vertex() {
 	vec2 p = (vec2(id) + vec2(hash2(id), hash2(id + 501))) * spacing;
 	float s = 0.0;
 	float h = 0.0;
-	float leaf = smoothstep(0.45, 0.85, vnoise(p / 380.0 + 3.0)) * 0.55 + 0.08;
+	float leaf = smoothstep(0.45, 0.85, vnoise(p / 380.0 + 3.0)) * 0.55 + 0.08 + coast.w;
 	float kind = step(hash2(id + 611), leaf);
 	float edge = 1.0 - smoothstep(0.90, 1.0, length(p - center) / (float(side) * spacing * 0.5));
 	if (abs(kind - birch) < 0.5 && edge > 0.0) {
@@ -29,8 +29,8 @@ void vertex() {
 		float f = forest_at(p, h);
 		float keep = step(hash2(id + 907) * 0.88 + 0.06, f);
 		// Yksittäisiä puita peltojen reunoilla
-		keep = max(keep, step(0.985, hash2(id + 77)) * step(2.0, h) * step(300.0, length(p)));
-		s = (0.55 + 0.75 * hash2(id + 1301)) * keep * edge;
+		keep = max(keep, step(0.985 - 0.012 * coast.w, hash2(id + 77)) * step(2.0, h) * step(300.0, length(p)));
+		s = (0.55 + 0.75 * hash2(id + 1301)) * keep * edge * (1.0 - 0.62 * coast.w);     // rannikolla pensaita
 	}
 	float a = hash2(id + 77) * 6.283;
 	mat2 r = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a)));

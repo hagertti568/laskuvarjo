@@ -43,7 +43,9 @@ void vertex() {
 	}
 	float e = max(cell, 24.0);
 	wn = normalize(vec3(h - surface(p + vec2(e, 0.0)), e * 0.6, h - surface(p + vec2(0.0, e))));
-	VERTEX.y = h;
+	// Maan kaarevuus, liioiteltuna: kaukainen horisontti taipuu alas
+	float far = max(length(p - center) - 6000.0, 0.0);
+	VERTEX.y = h - far * far / 5.0e6;
 	NORMAL = vec3(0.0, 1.0, 0.0);
 	wp = p;
 }
@@ -97,6 +99,25 @@ void fragment() {
 	vec3 turf = mix(vec3(0.098, 0.112, 0.046), vec3(0.165, 0.150, 0.078), g1 * 0.7 + g3 * 0.3) * (0.74 + 0.52 * mix(0.5, g2, near_detail));
 	field = mix(turf, field, smoothstep(190.0, 320.0, length(wp) + (g3 - 0.5) * 80.0));
 
+	// Rannikko: hiekkaa, tummempia aroja ja märkää vuorovesimaata
+	if (coast.w > 0.5) {
+		float broad = texture(low_tex, wp / 21000.0).r;
+		float patch = texture(low_tex, wp.yx / 5200.0 + 0.4).r;
+		vec3 sand = mix(vec3(0.42, 0.315, 0.205), vec3(0.56, 0.435, 0.305), patch);
+		vec3 scrub = mix(vec3(0.200, 0.165, 0.105), vec3(0.150, 0.140, 0.085), lot);
+		float veg = smoothstep(0.44, 0.60, broad * 0.6 + patch * 0.4 + clamp(h / 160.0, 0.0, 0.10));
+		float tufts = smoothstep(0.52, 0.66, mix(0.5, g1, 1.0 - smoothstep(6.0, 22.0, px)) * 0.6 + g3 * 0.4);
+		field = mix(sand, scrub, veg * 0.72 + 0.22 * tufts * (1.0 - veg));
+		field *= 0.80 + 0.28 * g3 + 0.12 * (g1 - 0.5);
+		float ripples = 0.5 + 0.5 * sin((wp.x * 0.8 + wp.y * 0.6 + g1 * 5.0) * 6.2832 / 0.55);
+		field *= mix(1.0, 0.90 + 0.14 * ripples, (1.0 - veg) * (1.0 - smoothstep(0.03, 0.18, px)));
+		field *= mix(1.0, 0.82 + 0.36 * g2, near_detail);
+		float wet = 1.0 - smoothstep(0.5, 6.0, h + (g3 - 0.5) * 6.0);
+		field = mix(field, vec3(0.235, 0.190, 0.140) * (0.8 + 0.4 * patch), wet * 0.75);
+		field = mix(turf * vec3(1.9, 1.5, 1.3), field, smoothstep(90.0, 320.0, length(wp) + (g3 - 0.5) * 160.0));
+		ditch = 0.0;
+	}
+
 	// Metsä: havu- ja lehtipuulaikut, hakkuuaukeat
 	float mixf = vnoise(wp / 380.0 + 3.0);
 	vec3 trees = mix(vec3(0.020, 0.034, 0.020), vec3(0.050, 0.060, 0.026), smoothstep(0.45, 0.85, mixf));
@@ -130,7 +151,7 @@ void fragment() {
 	float fade_road = clamp(11.0 / max(px, 11.0), 0.0, 1.0);
 	float road = (1.0 - smoothstep(3.6, 4.2 + px, main_d)) * fade_road;
 	float verge = (1.0 - smoothstep(5.0, 9.0 + px, main_d)) * fade_road;
-	float lane = (hash2(ivec2(lot_id.y, 19)) < 0.30 ? 1.0 - smoothstep(1.6, 2.4 + px, fract(cellp.y) * size.y) : 0.0) * clamp(5.0 / max(px, 5.0), 0.0, 1.0) * (1.0 - forest);
+	float lane = (hash2(ivec2(lot_id.y, 19)) < 0.30 ? 1.0 - smoothstep(1.6, 2.4 + px, fract(cellp.y) * size.y) : 0.0) * clamp(5.0 / max(px, 5.0), 0.0, 1.0) * (1.0 - forest) * (1.0 - coast.w);
 	col = mix(col, mix(vec3(0.21, 0.185, 0.15), vec3(0.50, 0.50, 0.50), snow), lane * 0.8);
 	col = mix(col, mix(vec3(0.115, 0.115, 0.060), vec3(0.62, 0.65, 0.70), snow), verge * 0.7);
 	vec3 asphalt = mix(vec3(0.075, 0.073, 0.072), vec3(0.34, 0.35, 0.37), snow) * (0.8 + 0.4 * g1);
@@ -149,11 +170,17 @@ void fragment() {
 	}
 
 	vec3 lake = mix(vec3(0.010, 0.022, 0.028), vec3(0.60, 0.66, 0.73) * (0.86 + 0.22 * g3), snow);
+	if (coast.w > 0.5) {
+		// Matalikko kuultaa läpi, ja suiston vesi on sameaa
+		float deep = 1.0 - exp(min(h, 0.0) / 7.0);
+		lake = mix(vec3(0.150, 0.185, 0.165), vec3(0.010, 0.040, 0.075), deep);
+		lake = mix(lake, vec3(0.20, 0.17, 0.12), (1.0 - deep) * smoothstep(0.5, 0.75, g3) * 0.6);
+	}
 	col = mix(col, lake, water);
 	float shadow = cloud_shadow(wp);
 	ALBEDO = col * mix(1.0, 0.52, shadow * (1.0 - water * 0.5));
 	ROUGHNESS = mix(0.97, mix(0.13 + 0.12 * g3, 0.5, snow), water);
-	SPECULAR = mix(0.10, 0.5, water) * (1.0 - 0.5 * shadow);
+	SPECULAR = mix(mix(0.10, 0.03, coast.w), 0.5, water) * (1.0 - 0.5 * shadow);
 
 	// Pinnan pienet muodot
 	vec3 n = wn;
