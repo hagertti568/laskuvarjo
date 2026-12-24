@@ -2,6 +2,10 @@ extends Node
 ## Kaikki äänet syntetisoidaan käynnistyksessä, joten projekti ei tarvitse äänitiedostoja.
 
 const RATE := 22050
+const SETTINGS_PATH := "user://asetukset.cfg"
+
+## Äänenvoimakkuudet 0..1: kaikki, kone ja tuuli, merkkiäänet ja tehosteet.
+var volumes := {all = 0.8, ambient = 0.8, effects = 0.8}
 var _loops := {}
 var _shots := {}
 var muted := false:
@@ -12,6 +16,14 @@ var muted := false:
 
 func _ready() -> void:
 	seed(4)
+	for id in ["ambient", "effects"]:
+		if AudioServer.get_bus_index(id) < 0:
+			AudioServer.add_bus()
+			AudioServer.set_bus_name(AudioServer.bus_count - 1, id)
+	var f := ConfigFile.new()
+	if f.load(SETTINGS_PATH) == OK:
+		for id in volumes: volumes[id] = clampf(float(f.get_value("aani", id, volumes[id])), 0.0, 1.0)
+	for id in volumes: set_volume(id, volumes[id])
 	_loop("engine", _engine(2.0))
 	_loop("wind", _noise(3.0, 0.10, 0.02))
 	_loop("rustle", _noise(2.5, 0.35, 0.0, 7.0))
@@ -21,6 +33,26 @@ func _ready() -> void:
 	_shot("tick", _tone(0.05, func(t: float) -> float: return sin(t * TAU * 900.0) * 0.3 * (1.0 - t / 0.05)))
 	_shot("open", _burst(1.1, 0.30, 3.0, 0.9))
 	_shot("thud", _burst(0.5, 0.05, 9.0, 1.6))
+
+
+## Asetusvalikon liukusäätimet. Säädin on neliöllinen, jolloin muutos kuulostaa tasaiselta.
+func set_volume(id: String, value: float) -> void:
+	volumes[id] = clampf(value, 0.0, 1.0)
+	var bus := 0 if id == "all" else AudioServer.get_bus_index(id)
+	AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(volumes[id] * volumes[id], 0.00001)))
+
+
+func save_volumes() -> void:
+	var f := ConfigFile.new()
+	f.load(SETTINGS_PATH)
+	for id in volumes: f.set_value("aani", id, volumes[id])
+	f.save(SETTINGS_PATH)
+
+
+## Tauolla kone ja tuuli ovat hiljaa, mutta asetuksissa ne kuuluvat säätämisen ajan.
+func preview(on: bool) -> void:
+	for id in _loops:
+		_loops[id].process_mode = Node.PROCESS_MODE_ALWAYS if on else Node.PROCESS_MODE_INHERIT
 
 
 ## Voimakkuudet 0..1, tuulen sävel nousee nopeuden mukana.
@@ -56,13 +88,16 @@ func _player(samples: PackedFloat32Array, loop: bool) -> AudioStreamPlayer:
 func _loop(id: String, samples: PackedFloat32Array) -> void:
 	var p := _player(samples, true)
 	p.volume_db = -80.0
+	p.bus = "ambient"
 	p.play()
 	_loops[id] = p
 
 
 func _shot(id: String, samples: PackedFloat32Array) -> void:
 	_shots[id] = _player(samples, false)
-	_shots[id].volume_db = -8.0
+	_shots[id].volume_db = -6.0
+	_shots[id].bus = "effects"
+	_shots[id].process_mode = Node.PROCESS_MODE_ALWAYS
 
 
 ## Alipäästetty kohina; häntä häivytetään alkuun, jotta silmukka ei naksu.

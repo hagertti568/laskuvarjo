@@ -156,3 +156,61 @@ static func foil(root: Vector3, root_chord: float, tip: Vector3, tip_chord: floa
 	for i in range(1, prof.size() - 1):
 		tri(st, [b[0], b[i], b[i + 1]], [out, out, out], out)
 	return st.commit()
+
+
+## Pyöreä, orgaaninen pinta pystyakselin ympärille, esimerkiksi raaja tai vartalo.
+## Poikkileikkaus: [y, x, z, säde x, säde z]. Väliin jäävät kohdat pyöristetään.
+## power 2 = ellipsi, suurempi = kulmikkaampi. wrinkle = kankaan ryppyjen syvyys metreinä.
+static func organic(sections: Array, seg := 16, steps := 4, power := 2.0, wrinkle := 0.0) -> ArrayMesh:
+	var rings: Array = []
+	var last := sections.size() - 1
+	for i in last:
+		for k in steps + (1 if i == last - 1 else 0):
+			var t := float(k) / steps
+			var s := []
+			for c in 5:
+				var v := cubic_interpolate(sections[i][c], sections[i + 1][c], sections[maxi(i - 1, 0)][c], sections[mini(i + 2, last)][c], t)
+				s.append(maxf(v, 0.002) if c > 2 else v)
+			rings.append(s)
+	var pts: Array = []
+	for s in rings:
+		var row := PackedVector3Array()
+		for i in seg:
+			var a := TAU * i / seg
+			var ca := cos(a)
+			var sa := sin(a)
+			var w := 0.0
+			if wrinkle > 0.0:
+				w = (TerrainMath.vnoise(Vector2(ca * 2.2 + 20.0 + sa * 1.3, s[0] * 26.0 + sa * 1.5 + 40.0)) - 0.5) * 2.0 * wrinkle * minf(1.0, s[3] * 20.0)
+			row.append(Vector3(s[1] + signf(ca) * pow(absf(ca), 2.0 / power) * (s[3] + w), s[0], s[2] + signf(sa) * pow(absf(sa), 2.0 / power) * (s[4] + w)))
+		pts.append(row)
+	var normals: Array = []
+	for r in pts.size():
+		var row := PackedVector3Array()
+		var mid := Vector3(rings[r][1], rings[r][0], rings[r][2])
+		for i in seg:
+			var along: Vector3 = pts[mini(r + 1, pts.size() - 1)][i] - pts[maxi(r - 1, 0)][i]
+			var around: Vector3 = pts[r][(i + 1) % seg] - pts[r][(i + seg - 1) % seg]
+			var n := along.cross(around).normalized()
+			row.append(-n if n.dot(pts[r][i] - mid) < 0.0 else n)
+		normals.append(row)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for r in pts.size() - 1:
+		for i in seg:
+			var j := (i + 1) % seg
+			tri(st, [pts[r][i], pts[r][j], pts[r + 1][j]], [normals[r][i], normals[r][j], normals[r + 1][j]], normals[r][i] + normals[r + 1][j])
+			tri(st, [pts[r][i], pts[r + 1][j], pts[r + 1][i]], [normals[r][i], normals[r + 1][j], normals[r + 1][i]], normals[r][i] + normals[r + 1][j])
+	for r in [0, pts.size() - 1]:
+		var out := Vector3.UP if (rings[r][0] > rings[pts.size() / 2][0]) else Vector3.DOWN
+		var mid := Vector3(rings[r][1], rings[r][0], rings[r][2])
+		for i in seg:
+			tri(st, [mid, pts[r][i], pts[r][(i + 1) % seg]], [out, out, out], out)
+	return st.commit()
+
+
+## Venyttää yksikköpituisen tangon kahden pisteen välille.
+static func place_rod(mi: Node3D, a: Vector3, b: Vector3) -> void:
+	var up := (b - a).normalized()
+	var side := up.cross(Vector3.RIGHT if absf(up.x) < 0.9 else Vector3.UP).normalized()
+	mi.transform = Transform3D(Basis(side, up * a.distance_to(b), side.cross(up)), (a + b) * 0.5)

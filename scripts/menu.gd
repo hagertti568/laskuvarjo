@@ -6,6 +6,10 @@ signal mission_hovered(index: int)
 signal resume
 signal restart
 signal to_menu
+signal settings_opened
+signal settings_closed
+signal volume_changed(id: String, value: float)
+signal volume_released(id: String)
 
 const SAND := Color(0.93, 0.90, 0.80)
 const ORANGE := Color(1.0, 0.49, 0.12)
@@ -14,6 +18,7 @@ const KEYS := [
 	["WASD / nuolet", "Kävely, asennon ja varjon ohjaus"],
 	["Välilyönti", "Hyppy rampilta, varjon avaus, loppuveto"],
 	["Hiiri", "Kameran kääntö"],
+	["V", "Ensimmäinen tai kolmas persoona"],
 	["O", "Happinaamari"],
 	["N", "Pimeänäkölaite"],
 	["T", "Ajan nopeutus"],
@@ -24,6 +29,7 @@ var _font := preload("res://fonts/teksti.woff2")
 var _bold := preload("res://fonts/teksti_lihava.woff2")
 var _stencil := preload("res://fonts/otsikko.woff2")
 var _page: Control
+var _back := Callable()     # mitä Esc tekee avoimella sivulla
 
 
 func _ready() -> void:
@@ -36,7 +42,14 @@ func _ready() -> void:
 	theme = th
 
 
+func _unhandled_input(e: InputEvent) -> void:
+	if e.is_action_pressed("pause") and _page and _back.is_valid():
+		get_viewport().set_input_as_handled()
+		_back.call()
+
+
 func clear() -> void:
+	_back = Callable()
 	if _page:
 		_page.queue_free()
 		_page = null
@@ -110,7 +123,7 @@ func show_main(best: Dictionary) -> void:
 	for i in Missions.LIST.size():
 		var m := Missions.LIST[i]
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(528, 134)
+		b.custom_minimum_size = Vector2(528, 126)
 		b.add_theme_stylebox_override("normal", _style(Color(0.15, 0.17, 0.115, 0.95)))
 		b.add_theme_stylebox_override("hover", _style(Color(0.21, 0.235, 0.155, 0.98), ORANGE))
 		b.add_theme_stylebox_override("pressed", _style(Color(0.11, 0.12, 0.08, 1), ORANGE))
@@ -142,8 +155,14 @@ func show_main(best: Dictionary) -> void:
 	for k in KEYS:
 		_label(grid, k[0], 19, ORANGE, _bold)
 		_label(grid, k[1], 19, Color(SAND, 0.85))
-	var quit := _button(_page, "Lopeta", func() -> void: get_tree().quit())
-	quit.set_anchors_and_offsets_preset(PRESET_BOTTOM_RIGHT, PRESET_MODE_MINSIZE, 28)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	_page.add_child(row)
+	_button(row, "Asetukset", func() -> void: settings_opened.emit())
+	_button(row, "Lopeta", func() -> void: get_tree().quit())
+	row.set_anchors_and_offsets_preset(PRESET_BOTTOM_RIGHT, PRESET_MODE_MINSIZE, 28)
+	row.grow_horizontal = GROW_DIRECTION_BEGIN
+	row.grow_vertical = GROW_DIRECTION_BEGIN
 
 
 func _center(box: VBoxContainer, width: float) -> void:
@@ -157,9 +176,60 @@ func show_pause() -> void:
 	var box := _new_page(0.72)
 	_label(box, "TAUKO", 64, SAND, _stencil).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_button(box, "Jatka hyppyä", func() -> void: resume.emit(), true).grab_focus()
+	_button(box, "Asetukset", func() -> void: settings_opened.emit())
 	_button(box, "Aloita tehtävä alusta", func() -> void: restart.emit())
 	_button(box, "Päävalikko", func() -> void: to_menu.emit())
 	_center(box, 380)
+	_back = func() -> void: resume.emit()
+
+
+## Äänenvoimakkuudet. volumes: {all, ambient, effects} välillä 0..1.
+func show_settings(volumes: Dictionary) -> void:
+	var box := _new_page(0.80)
+	_label(box, "ASETUKSET", 64, SAND, _stencil).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for k in [["all", "Kaikki äänet"], ["ambient", "Kone ja tuuli"], ["effects", "Merkkiäänet ja tehosteet"]]:
+		var id: String = k[0]
+		var row := HBoxContainer.new()
+		box.add_child(row)
+		_label(row, k[1], 26, SAND, _bold).size_flags_horizontal = SIZE_EXPAND_FILL
+		var value := _label(row, "%d %%" % roundi(volumes[id] * 100.0), 26, ORANGE, _bold)
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 14)
+		box.add_child(line)
+		var slider := HSlider.new()
+		slider.name = id
+		slider.max_value = 100
+		slider.step = 5
+		slider.value = volumes[id] * 100.0
+		slider.custom_minimum_size.y = 46
+		slider.size_flags_horizontal = SIZE_EXPAND_FILL
+		var track := _style(Color(1, 1, 1, 0.16), Color.TRANSPARENT, 0)
+		track.content_margin_top = 5
+		track.content_margin_bottom = 5
+		var fill := _style(ORANGE, Color.TRANSPARENT, 0)
+		fill.content_margin_top = 5
+		fill.content_margin_bottom = 5
+		slider.add_theme_stylebox_override("slider", track)
+		slider.add_theme_stylebox_override("grabber_area", fill)
+		slider.add_theme_stylebox_override("grabber_area_highlight", fill)
+		slider.value_changed.connect(func(v: float) -> void:
+			value.text = "%d %%" % roundi(v)
+			volume_changed.emit(id, v / 100.0))
+		slider.drag_ended.connect(func(_c: bool) -> void: volume_released.emit(id))
+		var less := _button(line, "Hiljemmalle", func() -> void:
+			slider.value -= 10
+			volume_released.emit(id))
+		line.add_child(slider)
+		_button(line, "Kovemmalle", func() -> void:
+			slider.value += 10
+			volume_released.emit(id))
+		if id == "all": less.grab_focus.call_deferred()
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 8
+	box.add_child(gap)
+	_button(box, "Takaisin", func() -> void: settings_closed.emit(), true)
+	_center(box, 720)
+	_back = func() -> void: settings_closed.emit()
 
 
 func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, record: bool) -> void:

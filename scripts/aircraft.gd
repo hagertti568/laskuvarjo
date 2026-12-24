@@ -215,12 +215,6 @@ func _update_ramp() -> void:
 	var i := 0
 	for s in [-1.0, 1.0]:
 		var foot: Vector3 = _ramp.transform * Vector3(s * 1.5, 0.05, 2.5)
-		_place_rod(_struts[i], Vector3(s * 1.66, 1.75, 7.2), foot)
-		_place_rod(_struts[i + 1], Vector3(s * 1.62, 1.10, 5.3), foot)
+		MeshKit.place_rod(_struts[i], Vector3(s * 1.66, 1.75, 7.2), foot)
+		MeshKit.place_rod(_struts[i + 1], Vector3(s * 1.62, 1.10, 5.3), foot)
 		i += 2
-
-
-func _place_rod(mi: MeshInstance3D, a: Vector3, b: Vector3) -> void:
-	var up := (b - a).normalized()
-	var side := up.cross(Vector3.RIGHT if absf(up.x) < 0.9 else Vector3.UP).normalized()
-	mi.transform = Transform3D(Basis(side, up * a.distance_to(b), side.cross(up)), (a + b) * 0.5)

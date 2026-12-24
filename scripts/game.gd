@@ -50,6 +50,7 @@ var _air_time := 0.0
 var _exit_view := 0.0
 var _space_free := false
 var _nvg := false
+var first_person := false
 var _landed_time := 0.0
 var _landing_text := ["", ""]
 var _call_done := false
@@ -94,6 +95,13 @@ func _ready() -> void:
 	menu.resume.connect(_unpause)
 	menu.restart.connect(func() -> void: start(mission_index))
 	menu.to_menu.connect(open_menu)
+	menu.settings_opened.connect(_open_settings)
+	menu.settings_closed.connect(_close_settings)
+	menu.volume_changed.connect(func(id: String, v: float) -> void:
+		sound.muted = false
+		sound.set_volume(id, v))
+	menu.volume_released.connect(func(id: String) -> void:
+		if id != "ambient": sound.play("beep"))
 	_load_best()
 	open_menu()
 
@@ -102,9 +110,9 @@ func _setup_input() -> void:
 	var keys := {
 		fwd = [KEY_W, KEY_UP], back = [KEY_S, KEY_DOWN], left = [KEY_A, KEY_LEFT], right = [KEY_D, KEY_RIGHT],
 		action = [KEY_SPACE], oxygen = [KEY_O], nvg = [KEY_N], time_warp = [KEY_T], pause = [KEY_ESCAPE, KEY_P],
-		mute = [KEY_M], fullscreen = [KEY_F11],
+		view = [KEY_V], mute = [KEY_M], fullscreen = [KEY_F11],
 	}
-	var pads := {action = JOY_BUTTON_A, oxygen = JOY_BUTTON_X, nvg = JOY_BUTTON_Y, time_warp = JOY_BUTTON_RIGHT_SHOULDER, pause = JOY_BUTTON_START}
+	var pads := {action = JOY_BUTTON_A, oxygen = JOY_BUTTON_X, nvg = JOY_BUTTON_Y, time_warp = JOY_BUTTON_RIGHT_SHOULDER, view = JOY_BUTTON_RIGHT_STICK, pause = JOY_BUTTON_START}
 	var axes := {fwd = [JOY_AXIS_LEFT_Y, -1.0], back = [JOY_AXIS_LEFT_Y, 1.0], left = [JOY_AXIS_LEFT_X, -1.0], right = [JOY_AXIS_LEFT_X, 1.0]}
 	for a in keys:
 		if InputMap.has_action(a): continue
@@ -257,7 +265,7 @@ func hint() -> String:
 		return "Varjo sakkaa! Päästä jarrut."
 	if agl < 90.0:
 		return "Käänny vastatuuleen. Paina välilyönti pohjaan 4 metrissä." if agl > 14.0 else "Loppuveto: välilyönti!"
-	return "A ja D: ohjaa   S: jarruta   W: vajoa nopeammin   T: nopeuta aikaa"
+	return "A ja D: ohjaa   S: jarruta   W: vajoa nopeammin   T: nopeuta aikaa   V: kuvakulma"
 
 
 func _altitude() -> float:
@@ -287,6 +295,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e.is_action_pressed("nvg"):
 		_nvg = not _nvg
 		sound.play("tick")
+	elif e.is_action_pressed("view"):
+		first_person = not first_person
+		_look = Vector2(rad_to_deg(_face) if state == State.CABIN and first_person else _look.x, 0.0)
 	elif e.is_action_pressed("time_warp"):
 		warp = WARPS[(WARPS.find(warp) + 1) % WARPS.size()]
 	elif e.is_action_pressed("action"):
@@ -296,6 +307,18 @@ func _unhandled_input(e: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and playing() and is_inside_tree() and not get_tree().paused:
 		pause()
+
+
+func _open_settings() -> void:
+	sound.preview(true)
+	menu.show_settings(sound.volumes)
+
+
+func _close_settings() -> void:
+	sound.preview(false)
+	sound.save_volumes()
+	if state == State.MENU: menu.show_main(best)
+	else: menu.show_pause()
 
 
 func pause() -> void:
@@ -417,6 +440,7 @@ func _step_cabin(dt: float, c: JumpPhysics.Controls) -> void:
 	player.walk_speed = move.length() * speed
 	if move.length() > 0.1:
 		_face = lerp_angle(_face, atan2(-move.x, move.z), 1.0 - exp(-dt * 9.0))
+	if first_person and not _auto_run: _face = a
 	var limit_x := 1.0 if _local.z < Aircraft.RAMP_Z else 1.25
 	_local.x = clampf(_local.x, -limit_x, limit_x)
 	var end := Aircraft.EXIT_Z + 0.4
@@ -616,6 +640,7 @@ func _open_age() -> float:
 # --- Kuva ------------------------------------------------------------------
 
 func _update_view(dt: float) -> void:
+	player.head_visible = not (first_person and state != State.MENU)
 	match state:
 		State.MENU: _view_menu()
 		State.CABIN: _view_cabin(dt)
@@ -654,12 +679,14 @@ func _view_menu() -> void:
 
 func _soldier_in_cabin(body: Soldier, local: Vector3, face: float) -> void:
 	var b := aircraft.basis * Basis(Vector3.UP, PI - face)
-	body.transform = Transform3D(b, aircraft.transform * (local + Vector3.UP * Soldier.HIP))
+	body.transform = Transform3D(b, aircraft.transform * (local + Vector3.UP * body.hip_height()))
 
 
 func _view_cabin(dt: float) -> void:
-	_soldier_in_cabin(player, _local, _face)
 	player.animate_walk(dt)
+	player.show_toggles(false)
+	_soldier_in_cabin(player, _local, _face)
+	player.look(clampf(wrapf(_face - deg_to_rad(_look.x), -PI, PI), -0.9, 0.9), deg_to_rad(clampf(_look.y, -30.0, 30.0)))
 	var a := deg_to_rad(_look.x)
 	var p := deg_to_rad(_look.y - 9.0)
 	var ahead := Vector3(-sin(a) * cos(p), sin(p), cos(a) * cos(p))
@@ -668,10 +695,11 @@ func _view_cabin(dt: float) -> void:
 	c.x = clampf(c.x, -1.15, 1.15)
 	c.y = clampf(c.y, 0.4, 2.45)
 	c.z = clampf(c.z, Aircraft.FLOOR_FRONT + 0.4, 9.0)
+	if first_person: c = aircraft.transform.affine_inverse() * player.eye_position()
 	# Koneen tärinä
 	var t := _cabin_time
 	c += Vector3(sin(t * 31.0), sin(t * 37.0 + 1.0), 0) * 0.004 + Vector3(0, sin(t * 1.3), 0) * 0.02
-	cam.fov = 68.0
+	cam.fov = 74.0 if first_person else 68.0
 	cam.position = aircraft.transform * c
 	cam.look_at(aircraft.transform * (c + ahead), Vector3.UP)
 	_cam_heading = mission.heading + 180.0 + _look.x
@@ -685,6 +713,9 @@ func _view_air(dt: float) -> void:
 	if _look_idle > 2.5 and j.mode != JumpPhysics.Mode.DOWN:
 		_look = _look.lerp(Vector2.ZERO, 1.0 - exp(-dt * 1.2))
 	_look.x = wrapf(_look.x, -180.0, 180.0)
+	if first_person:
+		_view_first_person(dt, spin)
+		return
 	var canopy := j.mode != JumpPhysics.Mode.FALL
 	var open := smoothstep(0.0, 1.0, j.inflate) if canopy else 0.0
 	var target_heading := j.heading + _look.x
@@ -711,6 +742,22 @@ func _view_air(dt: float) -> void:
 	cam.look_at(focus, Vector3.UP)
 
 
+## Hyppääjän silmin. Varjon alla kädet ja ohjauskahvat näkyvät kuvan reunoilla.
+func _view_first_person(dt: float, spin: float) -> void:
+	var j := jumper
+	var fall := j.mode == JumpPhysics.Mode.FALL
+	var up := j.mode == JumpPhysics.Mode.CANOPY
+	var open := smoothstep(0.0, 1.0, j.inflate) if up else 0.0
+	var target := j.heading + 180.0 * (1.0 - spin) + _look.x
+	_cam_heading += JumpPhysics.angle_diff(target, _cam_heading) * (1.0 - exp(-dt * 14.0))
+	var base := -24.0 * spin if fall else lerpf(-34.0 if up else -4.0, -5.0, open)
+	var pitch := clampf(base + _look.y * 1.5, -85.0, 80.0)
+	var shake := Vector3(sin(j.time * 47.0), sin(j.time * 53.0), 0.0) * (0.006 if fall else 0.0)
+	cam.position = player.eye_position(0.10 * spin if fall else 0.17 * open) + shake
+	cam.basis = Basis(Vector3.UP, -deg_to_rad(_cam_heading)) * Basis(Vector3.RIGHT, deg_to_rad(pitch)) * Basis(Vector3.BACK, -j.bank * 0.55)
+	cam.fov = lerpf(cam.fov, 80.0, 1.0 - exp(-dt * 4.0))
+
+
 func _pose_jumper(body: Soldier, wing: Parachute, j: JumpPhysics.Jumper, dt: float, spin := 1.0) -> void:
 	var yaw := -deg_to_rad(j.heading) + PI * (1.0 - spin)
 	var k := 1.0 - exp(-dt * 7.0)
@@ -719,6 +766,8 @@ func _pose_jumper(body: Soldier, wing: Parachute, j: JumpPhysics.Jumper, dt: flo
 		body.basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, tilt + sin(j.time * 1.7) * 0.05) * Basis(Vector3.UP, sin(j.time * 1.1) * 0.05) * Basis(Vector3.BACK, 0.0)
 		body.basis = Basis(JumpPhysics.heading_vec(j.heading), j.bank) * body.basis
 		body.pose("fall", k, "track", clampf(j.track, 0.0, 1.0))
+		body.fall_arms(clampf(j.track, 0.0, 1.0), k)
+		body.show_toggles(false)
 		body.flutter(j.time, 1.0)
 		wing.visible = false
 	elif j.mode == JumpPhysics.Mode.CANOPY:
@@ -729,6 +778,8 @@ func _pose_jumper(body: Soldier, wing: Parachute, j: JumpPhysics.Jumper, dt: flo
 		var swing := sin(j.time * 1.6) * 0.03 + (1.0 - j.inflate) * 0.35 * sin(j.time * 5.0)
 		body.basis = roll * b * Basis(Vector3.RIGHT, tilt + swing)
 		body.pose("canopy", k, "brake", j.brake)
+		body.hold_toggles(j.brake_l, j.brake_r, 1.0)
+		body.look(-j.turn * 0.35, -0.15)
 		wing.visible = true
 		wing.transform = Transform3D(roll * b * Basis(Vector3.RIGHT, (1.0 - o) * 0.9 + j.brake * 0.10), j.pos + body.basis * Vector3(0, 0.52, 0.04))
 		wing.set_shape(j.inflate, j.brake_l, j.brake_r)
@@ -738,18 +789,29 @@ func _pose_jumper(body: Soldier, wing: Parachute, j: JumpPhysics.Jumper, dt: flo
 		j.inflate = maxf(0.0, j.inflate - dt * 0.55)
 		body.basis = Basis(Vector3.UP, yaw)
 		var in_tree: bool = body == player and last_result.get("surface", "") == "puu"
-		body.pose("canopy" if in_tree else ("land" if t > 0.5 else "stand"), k)
+		body.show_toggles(false)
+		if in_tree:
+			body.pose("canopy", k)
+		elif t > 0.5:
+			body.pose("land", k)
+		else:
+			body.walk_speed = 0.0
+			body.animate_walk(dt)
+			body.look(0.0)
 		wing.visible = in_tree or t > 0.02
 		if not in_tree:
 			wing.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, (1.0 - t) * 1.45), j.pos + Vector3(0, 0.45 * t, 0))
 			wing.set_shape(t, 1.0, 1.0)
 	body.position = j.pos
+	if j.mode == JumpPhysics.Mode.DOWN and j.inflate < 0.95 and last_result.get("surface", "") != "puu":
+		body.position.y += body.hip_height() - Soldier.HIP
 
 
 func _view_team(t: Dictionary, dt: float) -> void:
 	if t.jumper == null:
-		_soldier_in_cabin(t.body, t.local, 0.0)
 		t.body.animate_walk(dt)
+		t.body.show_toggles(false)
+		_soldier_in_cabin(t.body, t.local, 0.0)
 		t.body.look(sin(_cabin_time * 0.7 + t.slot * 2.0) * 0.35)
 		return
 	_pose_jumper(t.body, t.chute, t.jumper, dt, smoothstep(0.0, 1.0, t.jumper.time / 1.8))

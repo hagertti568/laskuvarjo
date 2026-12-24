@@ -23,6 +23,21 @@ func _ready() -> void:
 		var mi := MeshKit.add(self, _wing if i == 0 else _lines, m)
 		mi.extra_cull_margin = 3.0
 		if i == 1: mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Kantohihnat ja jarrupunan renkaat
+	var web := MeshKit.mat(Color(0.20, 0.21, 0.15), 0.9)
+	var steel := MeshKit.mat(Color(0.45, 0.45, 0.43), 0.35, 0.8)
+	for s in [-1.0, 1.0]:
+		for z in [-0.075, 0.055]:
+			var strap := MeshKit.box(self, Vector3(0.034, 0.56, 0.006), web, Vector3.ZERO)
+			var a := Vector3(s * 0.135, 0.0, -0.02)
+			var b := Vector3(s * 0.20, 0.56, z)
+			var up := (b - a).normalized()
+			var side := up.cross(Vector3.BACK).normalized()
+			strap.transform = Transform3D(Basis(side, up, side.cross(up)), (a + b) * 0.5)
+		var ring := TorusMesh.new()
+		ring.inner_radius = 0.012
+		ring.outer_radius = 0.019
+		MeshKit.add(self, ring, steel, Vector3(s * 0.20, 0.51, 0.02), Vector3(0, 0, 90))
 
 
 func set_shape(inflate: float, left: float, right: float) -> void:
@@ -88,10 +103,4 @@ static func _build_lines() -> ArrayMesh:
 				st.set_uv(Vector2(u, v))
 				st.set_uv2(Vector2(e[1], 0))
 				st.add_vertex(e[0])
-	for s in [-1.0, 1.0]:          # kantohihnat
-		for z in [-0.08, -0.03, 0.03, 0.08]:
-			for e in [Vector3(s * 0.15, 0.0, 0.02), Vector3(s * 0.20, 0.55, z)]:
-				st.set_uv(Vector2(0.5, 0))
-				st.set_uv2(Vector2.ZERO)
-				st.add_vertex(e)
 	return st.commit()

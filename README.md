@@ -1,6 +1,6 @@
 # Laskuvarjo
 
-Sotilaallinen laskuvarjopeli Godotilla. Hypyt lähtevät C-130-tyyppisen kuljetuskoneen perärampilta, ja kuvakulma on kolmannesta persoonasta.
+Sotilaallinen laskuvarjopeli Godotilla. Hypyt lähtevät C-130-tyyppisen kuljetuskoneen perärampilta, ja kuvakulma on kolmannesta tai ensimmäisestä persoonasta.
 
 ## Käynnistys
 
@@ -26,12 +26,13 @@ Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 1
 | WASD tai nuolet | Kävely koneessa, asento vapaapudotuksessa, varjon ohjaus |
 | Välilyönti | Hyppy rampilta, varjon avaus, loppuveto ennen maata |
 | Hiiri | Kameran kääntö |
+| V | Ensimmäinen tai kolmas persoona |
 | O | Happinaamari (tarvitaan yli 4 200 metrissä) |
 | N | Pimeänäkölaite |
 | T | Ajan nopeutus 1×, 2×, 4×, 8× |
 | M, F11, Esc | Mykistys, koko näyttö, tauko |
 
-Peliohjain toimii myös.
+Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukovalikon kohdasta **Asetukset**.
 
 ## Rakenne
 
