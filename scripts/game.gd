@@ -465,7 +465,7 @@ func _step_cabin(dt: float, c: JumpPhysics.Controls) -> void:
 	if move.length() > 0.1:
 		_face = lerp_angle(_face, atan2(-move.x, move.z), 1.0 - exp(-dt * 9.0))
 	if first_person and not _auto_run: _face = a
-	var limit_x := 1.0 if _local.z < Aircraft.RAMP_Z else 1.25
+	var limit_x := 1.0 if _local.z < Aircraft.RAMP_Z else 1.05
 	_local.x = clampf(_local.x, -limit_x, limit_x)
 	var end := Aircraft.EXIT_Z + 0.4
 	if aircraft.ramp_open < 1.0: end = Aircraft.RAMP_Z - 0.6

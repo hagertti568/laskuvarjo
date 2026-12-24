@@ -15,6 +15,11 @@ signal volume_released(id: String)
 const SAND := Color(0.93, 0.90, 0.80)
 const ORANGE := Color(1.0, 0.49, 0.12)
 
+const CREDITS := "3D-mallit, muokattu peliä varten:
+C-130 Transport, hjmediastudios (CC BY)
+military_character_kit, Britdawgmasterfunk (CC0)
+Human box model, Galleon (CC0)"
+
 const KEYS := [
 	["WASD / nuolet", "Kävely, asennon ja varjon ohjaus"],
 	["Välilyönti", "Hyppy rampilta, varjon avaus, loppuveto"],
@@ -249,6 +254,9 @@ func show_settings(volumes: Dictionary, quality := 1) -> void:
 	gap.custom_minimum_size.y = 8
 	box.add_child(gap)
 	_button(box, "Takaisin", func() -> void: settings_closed.emit(), true)
+	# CC BY -lisenssi edellyttää tekijän mainintaa
+	var credits := _label(box, CREDITS, 17, Color(SAND, 0.65))
+	credits.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_center(box, 720)
 	_back = func() -> void: settings_closed.emit()
 

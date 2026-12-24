@@ -39,7 +39,8 @@ Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukoval
 - `scripts/missions.gd`: tehtävät, tuuli, korkeudet ja valaistus. Helpoin paikka aloittaa muokkaus.
 - `scripts/jump_physics.gd`: vapaapudotuksen ja varjon fysiikka sekä pisteet.
 - `scripts/game.gd`: pelin kulku, kamera ja ryhmän muut hyppääjät.
-- `scripts/aircraft.gd`, `soldier.gd`, `parachute.gd`: mallit, jotka rakennetaan koodilla. Ne voi myöhemmin korvata omilla 3D-malleilla.
+- `scripts/aircraft.gd`, `soldier.gd`, `parachute.gd`: kone, hyppääjät ja varjo. Liikkeet lasketaan koodissa.
+- `models/`: koneen ja hyppääjän 3D-mallit pelin muodossa. `tools/` sisältää skriptit, joilla ne on tehty alkuperäisistä Blender-tiedostoista.
 - `scripts/world.gd` ja `shaders/`: maasto, puut, talot, taivas ja tilavuuspilvet.
 - `scripts/texture_kit.gd` ja `mesh_kit.gd`: pintatekstuurit ja materiaalit, jotka luodaan käynnistyksessä.
 - `scripts/hud.gd` ja `menu.gd`: mittaristo ja valikot.
@@ -53,5 +54,13 @@ godot --headless --path . -s tests/test_physics.gd
 ```
 
 Testi tarkistaa fysiikan ja pelaa kaikki tehtävät läpi automaattiohjauksella.
+
+## Tekijät
+
+3D-malleja on muokattu peliä varten. Lisenssit ja muutokset: `models/TEKIJAT.md`.
+
+- [C-130 Transport](https://blendswap.com/blend/8504), hjmediastudios, CC BY
+- [military_character_kit_1.1](https://blendswap.com/blend/27959), Britdawgmasterfunk, CC0
+- [Human box model](https://blendswap.com/blend/10222), Galleon, CC0
 
 Fontit: Saira Stencil One ja Barlow Condensed (SIL Open Font License, lisenssit kansiossa `fonts/`).

@@ -1,17 +1,20 @@
 class_name Aircraft
 extends Node3D
-## C-130-tyyppinen nelimoottorinen kuljetuskone. Nokka -Z, lattia y = 0, ramppi alkaa kohdasta z = RAMP_Z.
+## C-130-kuljetuskone. Nokka -Z, lattia y = 0, ramppi alkaa kohdasta z = RAMP_Z.
 
 const RAMP_Z := 5.0
 const RAMP_LEN := 4.2
 const EXIT_Z := RAMP_Z + RAMP_LEN
-const FLOOR_FRONT := -9.5
+const FLOOR_FRONT := -9.2
+const MODEL := preload("res://models/c130.glb")
 
 var ramp_open := 0.0:
 	set(v):
 		ramp_open = v
 		_update_ramp()
 var _ramp: Node3D
+var _ramp_model: MeshInstance3D
+static var _materials := {}
 var _door: Node3D
 var _props: Array[Node3D] = []
 var _lamps: Array[OmniLight3D] = []
@@ -24,8 +27,7 @@ var _struts: Array[MeshInstance3D] = []
 
 
 func _ready() -> void:
-	_build_hull()
-	_build_wings()
+	_build_model()
 	_build_cabin()
 	_build_ramp()
 	set_signal(0)
@@ -49,64 +51,72 @@ func set_signal(state: int) -> void:
 func set_lamps(color: Color, energy: float, sky: Color, sky_energy: float) -> void:
 	_daylight.light_color = sky
 	_daylight_energy = sky_energy
+	_material("Lamp").emission = color
 	for l in _lamps:
 		l.light_color = color
 		l.light_energy = energy
 
 
-func _build_hull() -> void:
-	var skin := MeshKit.hull(Color(0.36, 0.38, 0.36))
-	var dark := MeshKit.mat(Color(0.03, 0.035, 0.04), 0.15, 0.4)
-	MeshKit.add(self, MeshKit.loft([
-		[-15.6, 0.62, 0.05, 0.05], [-15.4, 0.65, 0.42, 0.40], [-14.7, 0.75, 0.95, 0.90], [-13.6, 0.98, 1.45, 1.42],
-		[-12.4, 1.22, 1.86, 1.86], [-11.0, 1.35, 2.12, 2.10], [-8.0, 1.35, 2.15, 2.15], [5.0, 1.35, 2.15, 2.15],
-	]), skin)
-	# Takarunko jää alta auki: aukko kapenee ylöspäin kuten oikeassa koneessa.
-	MeshKit.add(self, MeshKit.loft([
-		[5.0, 1.35, 2.15, 2.15, -39, 219], [7.0, 1.46, 2.10, 2.04, -39, 219], [9.2, 1.72, 1.94, 1.80, -36, 216],
-		[11.6, 2.12, 1.56, 1.40, -30, 210], [14.0, 2.56, 1.00, 0.94, -30, 210], [16.4, 2.98, 0.24, 0.42, -60, 240],
-	]), skin)
-	var windows := MeshKit.loft([[-14.05, 0.90, 1.31, 1.27, 38, 142], [-13.1, 1.09, 1.68, 1.66, 34, 146], [-12.75, 1.17, 1.78, 1.77, 44, 136]])
-	MeshKit.add(self, windows, dark)
-	for s in [-1.0, 1.0]:
-		var pod := MeshKit.loft([[-4.2, 0.1, 0.1, 0.1], [-3.4, 0.0, 0.40, 0.60], [-2.0, -0.05, 0.56, 0.78], [2.2, -0.05, 0.56, 0.78], [3.6, 0.0, 0.34, 0.45], [4.4, 0.2, 0.05, 0.05]], 16, false, s * 2.36)
-		MeshKit.add(self, pod, skin)
-
-
-func _build_wings() -> void:
-	var skin := MeshKit.hull(Color(0.35, 0.37, 0.35), 1.0)
-	var metal := MeshKit.mat(Color(0.09, 0.09, 0.09), 0.5, 0.5)
+## Runko, siivet, moottorit ja potkurit mallista (C-130 Transport, hjmediastudios, CC BY 3.0).
+func _build_model() -> void:
+	var root: Node3D = MODEL.instantiate()
+	root.position.z = RAMP_Z
+	add_child(root)
 	var blur := StandardMaterial3D.new()
 	blur.albedo_color = Color(0.12, 0.12, 0.12, 0.10)
 	blur.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	blur.cull_mode = BaseMaterial3D.CULL_DISABLED
-	MeshKit.add(self, MeshKit.loft([[-5.4, 3.60, 0.3, 0.08], [-4.4, 3.78, 1.1, 0.32], [-1.0, 3.80, 1.2, 0.36], [1.4, 3.66, 0.7, 0.16], [2.2, 3.58, 0.1, 0.05]], 18), skin)
-	for s in [-1.0, 1.0]:
-		MeshKit.add(self, MeshKit.foil(Vector3(0, 3.88, -4.6), 4.9, Vector3(s * 20.2, 4.25, -3.7), 2.4, 0.075, Vector3.UP), skin)
-		MeshKit.add(self, MeshKit.foil(Vector3(0, 3.62, 12.6), 3.3, Vector3(s * 8.0, 3.66, 14.1), 1.8, 0.06, Vector3.UP), skin)
-		MeshKit.add(self, MeshKit.loft([[-4.6, 3.2, 0.04, 0.04], [-3.8, 3.2, 0.38, 0.38], [-0.5, 3.2, 0.38, 0.38], [0.8, 3.2, 0.04, 0.04]], 14, false, s * 7.6), skin)
-		for x in [5.0, 10.2]:
-			var nx: float = s * x
-			MeshKit.add(self, MeshKit.loft([[-7.9, 3.45, 0.42, 0.42], [-7.4, 3.4, 0.58, 0.68], [-5.5, 3.4, 0.62, 0.78], [-3.0, 3.5, 0.55, 0.62], [-0.6, 3.6, 0.18, 0.2]], 18, false, nx), skin)
-			var prop := Node3D.new()
-			prop.position = Vector3(nx, 3.45, -8.05)
-			add_child(prop)
-			_props.append(prop)
-			MeshKit.sphere(prop, 0.4, metal, Vector3.ZERO, Vector3(1, 1, 1.5))
-			for i in 4:
-				var hub := Node3D.new()
-				hub.rotation_degrees.z = i * 90.0
-				prop.add_child(hub)
-				MeshKit.box(hub, Vector3(0.34, 1.75, 0.05), metal, Vector3(0, 1.15, 0), Vector3(0, 28, 0))
-			MeshKit.cylinder(prop, 2.05, 2.05, 0.01, blur, Vector3.ZERO, Vector3(90, 0, 0), 32)
-	MeshKit.add(self, MeshKit.foil(Vector3(0, 3.5, 9.6), 6.4, Vector3(0, 10.2, 13.6), 2.6, 0.045, Vector3.RIGHT), skin)
-	MeshKit.add(self, MeshKit.foil(Vector3(0, 3.52, 5.0), 6.0, Vector3(0, 4.6, 11.0), 1.2, 0.03, Vector3.RIGHT), skin)
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		for k in mi.mesh.get_surface_count():
+			mi.set_surface_override_material(k, _material(mi.mesh.surface_get_material(k).resource_name))
+		if mi.name.begins_with("Prop"):
+			_props.append(mi)
+			MeshKit.cylinder(mi, 2.35, 2.35, 0.01, blur, Vector3.ZERO, Vector3(90, 0, 0), 32)
+		elif mi.name == "Ramp":
+			_ramp_model = mi
+
+
+static func _material(id: String) -> Material:
+	if _materials.has(id): return _materials[id]
+	var m: StandardMaterial3D
+	match id:
+		"Fuselage": m = _paint(preload("res://models/c130_fuselage.png"))
+		"Wings": m = _paint(preload("res://models/c130_wings.png"))
+		"Engine": m = _paint(preload("res://models/c130_engine.png"))
+		"Hull": m = MeshKit.worn_metal(Color(0.32, 0.34, 0.35), 0.6, 0.15, 0.5)
+		"Dark Hull": m = MeshKit.mat(Color(0.06, 0.065, 0.07), 0.7)
+		"Window": m = MeshKit.mat(Color(0.03, 0.035, 0.04), 0.08, 0.5)
+		"Light": m = MeshKit.mat(Color(0.7, 0.7, 0.7), 0.15, 0.8)
+		"Prop Tip": m = MeshKit.mat(Color(0.65, 0.50, 0.06), 0.6)
+		"Red Light": m = MeshKit.glow_mat(Color(1.0, 0.06, 0.03), 3.0)
+		"Green Light": m = MeshKit.glow_mat(Color(0.05, 1.0, 0.2), 3.0)
+		"Lamp": m = MeshKit.glow_mat(Color(1.0, 0.87, 0.70), 0.35)
+		"Strut":
+			m = MeshKit.worn_metal(Color(0.20, 0.205, 0.19), 0.7, 0.2)
+			m.disable_ambient_light = true
+		"Interior":
+			m = MeshKit.quilted(Color(0.235, 0.24, 0.215))
+			m.uv1_scale = Vector3.ONE * 1.5
+			m.normal_scale = 0.32
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+			m.disable_ambient_light = true      # hyppääjät piirtyvät rampin vastavaloon
+		"Interior Floor":
+			m = MeshKit.worn_metal(Color(0.13, 0.13, 0.12), 0.55, 0.4, 0.8)
+			m.disable_ambient_light = true
+		_: m = MeshKit.mat(Color(0.05, 0.05, 0.05), 0.6, 0.3)
+	_materials[id] = m
+	return m
+
+
+static func _paint(texture: Texture2D) -> StandardMaterial3D:
+	var m := MeshKit.mat(Color(0.62, 0.62, 0.60), 0.62, 0.1)
+	m.albedo_texture = texture
+	m.roughness_texture = TextureKit.grunge()
+	return m
 
 
 func _build_cabin() -> void:
 	# Matkustamon pinnat eivät saa taivaan hajavaloa, joten hyppääjät piirtyvät vastavaloon.
-	var liner := MeshKit.quilted(Color(0.215, 0.22, 0.195))
-	liner.disable_ambient_light = true
 	var rib := MeshKit.worn_metal(Color(0.11, 0.115, 0.105), 0.7, 0.3)
 	rib.disable_ambient_light = true
 	var floor_mat := MeshKit.worn_metal(Color(0.13, 0.13, 0.12), 0.55, 0.4, 0.8)
@@ -118,15 +128,10 @@ func _build_cabin() -> void:
 	var crate := MeshKit.mat(Color(0.14, 0.15, 0.10), 0.8)
 	crate.disable_ambient_light = true
 
-	MeshKit.add(self, MeshKit.loft([[FLOOR_FRONT, 1.35, 1.98, 1.98, -43, 223], [5.0, 1.35, 1.98, 1.98, -43, 223], [7.0, 1.46, 1.96, 1.92, -41, 221],
-			[9.2, 1.72, 1.82, 1.70, -38, 218], [11.6, 2.12, 1.45, 1.30, -32, 212], [14.0, 2.56, 0.92, 0.86, -32, 212]], 28, true), liner)
-	MeshKit.cylinder(self, 2.0, 2.0, 0.1, liner, Vector3(0, 1.35, FLOOR_FRONT), Vector3(90, 0, 0), 28)
+	# Mallin katosta puuttuu kaistale etuosasta
+	MeshKit.box(self, Vector3(1.1, 0.04, 9.4), _material("Interior"), Vector3(0, 3.19, FLOOR_FRONT + 4.6))
 	MeshKit.box(self, Vector3(0.8, 1.9, 0.06), rib, Vector3(0, 0.95, FLOOR_FRONT + 0.1))
-	MeshKit.box(self, Vector3(3.05, 0.12, RAMP_Z - FLOOR_FRONT), floor_mat, Vector3(0, -0.06, (RAMP_Z + FLOOR_FRONT) * 0.5))
-	for i in 15:
-		var z := FLOOR_FRONT + 0.6 + i * 1.0
-		var ring := MeshKit.loft([[z, 1.35, 1.90, 1.90, -43, 223], [z + 0.09, 1.35, 1.90, 1.90, -43, 223]], 24, true)
-		MeshKit.add(self, ring, rib)
+	MeshKit.box(self, Vector3(3.05, 0.12, RAMP_Z - FLOOR_FRONT), floor_mat, Vector3(0, -0.064, (RAMP_Z + FLOOR_FRONT) * 0.5))
 	for s in [-1.0, 1.0]:
 		MeshKit.box(self, Vector3(0.42, 0.05, 12.0), web, Vector3(s * 1.32, 0.45, -2.6))
 		MeshKit.box(self, Vector3(0.03, 0.75, 12.0), web, Vector3(s * 1.60, 0.95, -2.6), Vector3(0, 0, s * -8))
@@ -136,10 +141,9 @@ func _build_cabin() -> void:
 		# Laukaisuvaijerit ja putkistoa katossa
 		MeshKit.rod(self, Vector3(s * 0.75, 2.55, FLOOR_FRONT), Vector3(s * 0.75, 2.55, 6.4), 0.012, steel)
 		MeshKit.rod(self, Vector3(s * 1.35, 2.62, FLOOR_FRONT), Vector3(s * 1.35, 2.62, 5.0), 0.045, rib)
-		MeshKit.rod(self, Vector3(s * 1.62, 2.20, FLOOR_FRONT), Vector3(s * 1.62, 2.20, 7.5), 0.035, rib)
+		MeshKit.rod(self, Vector3(s * 1.62, 2.20, FLOOR_FRONT), Vector3(s * 1.62, 2.20, 4.9), 0.035, rib)
 		MeshKit.rod(self, Vector3(s * 0.95, 0.012, FLOOR_FRONT), Vector3(s * 0.95, 0.012, RAMP_Z), 0.03, steel)
-		for z in [4.1, 5.6]:
-			MeshKit.capsule(self, 0.09, 0.55, crate, Vector3(s * 1.66, 1.55, z))
+		MeshKit.capsule(self, 0.09, 0.55, crate, Vector3(s * 1.58, 1.55, 4.1))
 		MeshKit.box(self, Vector3(0.30, 0.55, 0.65), crate, Vector3(s * 1.52, 1.0, 4.85))
 	# Turvavyö aukon yli, roikkuu hieman kuten referenssikuvassa
 	for i in 8:
@@ -163,7 +167,6 @@ func _build_cabin() -> void:
 		l.omni_attenuation = 1.3
 		add_child(l)
 		_lamps.append(l)
-		MeshKit.box(self, Vector3(0.12, 0.05, 0.4), steel, Vector3(0, 3.18, z))
 	_daylight = OmniLight3D.new()
 	_daylight.position = Vector3(0, 1.9, 9.6)
 	_daylight.omni_range = 13.0
@@ -187,16 +190,17 @@ func _build_ramp() -> void:
 	_ramp = Node3D.new()
 	_ramp.position = Vector3(0, 0, RAMP_Z)
 	add_child(_ramp)
-	MeshKit.box(_ramp, Vector3(3.1, 0.14, RAMP_LEN), seam, Vector3(0, -0.085, RAMP_LEN * 0.5))
-	MeshKit.box(_ramp, Vector3(3.1, 0.03, RAMP_LEN), skin, Vector3(0, -0.17, RAMP_LEN * 0.5))
+	_ramp_model.reparent(_ramp, false)
+	_ramp_model.position = Vector3(0, -0.23, 0)
+	MeshKit.box(_ramp, Vector3(2.5, 0.14, RAMP_LEN), seam, Vector3(0, -0.085, RAMP_LEN * 0.5))
 	# Levyt, saumat ja kiinnitysrenkaat
 	var cols := 6
 	var rows := 7
 	for c in cols:
 		for r in rows:
-			var x := -1.42 + (c + 0.5) * 2.84 / cols
+			var x := -1.18 + (c + 0.5) * 2.36 / cols
 			var z := 0.04 + (r + 0.5) * (RAMP_LEN - 0.08) / rows
-			MeshKit.box(_ramp, Vector3(2.84 / cols - 0.035, 0.02, (RAMP_LEN - 0.08) / rows - 0.035), plate, Vector3(x, -0.008, z))
+			MeshKit.box(_ramp, Vector3(2.36 / cols - 0.035, 0.02, (RAMP_LEN - 0.08) / rows - 0.035), plate, Vector3(x, -0.008, z))
 			if (c + r) % 2 == 0:
 				var t := TorusMesh.new()
 				t.inner_radius = 0.035
@@ -205,26 +209,25 @@ func _build_ramp() -> void:
 				t.ring_segments = 6
 				MeshKit.add(_ramp, t, ring_mat, Vector3(x, 0.006, z))
 	for s in [-1.0, 1.0]:
-		MeshKit.box(_ramp, Vector3(0.10, 0.10, RAMP_LEN), skin, Vector3(s * 1.52, 0.03, RAMP_LEN * 0.5))
+		MeshKit.box(_ramp, Vector3(0.10, 0.10, RAMP_LEN), skin, Vector3(s * 1.25, 0.03, RAMP_LEN * 0.5))
 		_struts.append(MeshKit.cylinder(self, 0.035, 0.035, 1.0, ring_mat, Vector3.ZERO))
 		_struts.append(MeshKit.cylinder(self, 0.022, 0.022, 1.0, ring_mat, Vector3.ZERO))
 	_door = Node3D.new()
-	_door.position = Vector3(0, 1.80, 14.2)
+	_door.position = Vector3(0, 2.62, 11.9)
 	add_child(_door)
-	MeshKit.box(_door, Vector3(1.9, 0.08, 4.9), skin, Vector3(0, 0, -2.45))
+	MeshKit.box(_door, Vector3(2.0, 0.08, 3.1), skin, Vector3(0, 0, -1.55))
 
 
 func _update_ramp() -> void:
 	if _ramp == null:
 		return
 	var k := smoothstep(0.0, 1.0, ramp_open)
-	_ramp.rotation_degrees.x = lerpf(-19.0, 0.0, k)
-	_door.rotation_degrees.x = lerpf(-5.0, 5.0, k)
-	_door.position.y = lerpf(1.80, 2.85, k)
+	_ramp.rotation_degrees.x = lerpf(-24.0, 0.0, k)
+	_door.rotation_degrees.x = lerpf(-16.0, -1.0, k)
 	_daylight.light_energy = _daylight_energy * k
 	var i := 0
 	for s in [-1.0, 1.0]:
-		var foot: Vector3 = _ramp.transform * Vector3(s * 1.5, 0.05, 2.5)
-		MeshKit.place_rod(_struts[i], Vector3(s * 1.66, 1.75, 7.2), foot)
-		MeshKit.place_rod(_struts[i + 1], Vector3(s * 1.62, 1.10, 5.3), foot)
+		var foot: Vector3 = _ramp.transform * Vector3(s * 1.22, 0.05, 3.3)
+		MeshKit.place_rod(_struts[i], Vector3(s * 1.31, 1.62, 8.4), foot)
+		MeshKit.place_rod(_struts[i + 1], Vector3(s * 1.36, 0.98, 7.3), foot)
 		i += 2
