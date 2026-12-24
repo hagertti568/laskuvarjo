@@ -1,36 +1,55 @@
 shader_type spatial;
-render_mode cull_disabled;
+// Kangas on ohutta: oma varjo jätetään pois, jotta aurinko kuultaa yläpinnan läpi alapinnalle.
+render_mode cull_disabled, shadows_disabled;
 
-// UV.x = jänneväli 0..1, UV.y = jänne 0 (etureuna)..1 (takareuna), UV2.x = seuraa kangasta 0..1
-uniform float inflate = 1.0;
-uniform float brake_l = 0.0;
-uniform float brake_r = 0.0;
-uniform vec3 color_a : source_color = vec3(0.29, 0.30, 0.21);
-uniform vec3 color_b : source_color = vec3(0.23, 0.24, 0.17);
-uniform float lines = 0.0;
+#include "canopy_shape.gdshaderinc"
+
+uniform vec3 cloth : source_color = vec3(0.32, 0.35, 0.24);
+uniform vec3 glow : source_color = vec3(0.66, 0.72, 0.42);
+uniform sampler2D folds : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D stain : repeat_enable, filter_linear_mipmap;
+
+varying float inside;
 
 void vertex() {
-	float w = UV2.x;
-	float k = smoothstep(0.0, 1.0, inflate);
-	float b = mix(brake_l, brake_r, smoothstep(0.35, 0.65, UV.x));
-	VERTEX.y -= w * b * pow(UV.y, 3.0) * 0.85;
-	VERTEX.z -= w * b * pow(UV.y, 3.0) * 0.35;
-	VERTEX.x *= mix(1.0, mix(0.10, 1.0, k), w);
-	VERTEX.y += w * (1.0 - k) * 0.8;
-	float flut = (0.015 + 0.35 * (1.0 - k) * step(0.02, inflate)) * w;
-	VERTEX.y += flut * sin(TIME * 23.0 + UV.x * 31.0 + UV.y * 9.0);
-	VERTEX.x += flut * 0.6 * sin(TIME * 19.0 + UV.y * 14.0);
+	VERTEX = canopy_shape(VERTEX, UV, UV2.x, TIME);
+	inside = UV2.y;
+}
+
+float hash(float n) {
+	return fract(sin(n * 91.7) * 4375.5);
 }
 
 void fragment() {
 	float cell = UV.x * 9.0;
-	float seam = smoothstep(0.03, 0.06, abs(fract(cell) - 0.5) * -1.0 + 0.5);
-	vec3 c = mix(color_a, color_b, step(1.0, mod(floor(cell), 2.0)));
-	ALBEDO = mix(c * mix(0.6, 1.0, seam), vec3(0.32, 0.33, 0.28), lines);
-	vec2 rip = abs(fract(UV * vec2(9.4, 3.7) * 6.0) - 0.5);
-	float grid = 1.0 - smoothstep(0.0, 0.05 + fwidth(UV.x) * 56.0, 0.5 - max(rip.x, rip.y));
-	ALBEDO *= 1.0 - 0.16 * grid * (1.0 - lines) * clamp(0.02 / (fwidth(UV.x) * 9.4 + 0.001), 0.0, 1.0);
-	ROUGHNESS = 0.8;
-	SPECULAR = 0.2;
-	BACKLIGHT = vec3(0.20, 0.21, 0.12) * (1.0 - lines);
+	float seam = 0.5 - abs(fract(cell) - 0.5);                 // etäisyys kantavaan saumaan kennoina
+	float half_seam = 0.5 - abs(fract(cell * 2.0) - 0.5);
+	float px = fwidth(cell);
+	float tape = 1.0 - smoothstep(0.022, 0.022 + px, seam);
+	float stitch = 1.0 - smoothstep(0.018, 0.018 + px * 2.0, half_seam);
+	float hem = 1.0 - smoothstep(0.012, 0.012 + fwidth(UV.y), min(UV.y, 1.0 - UV.y));
+	float panel = 1.0 - smoothstep(0.003, 0.003 + fwidth(UV.y), abs(UV.y - 0.52));
+
+	// Rypyt kiristyvät saumoista poispäin, isommat laskokset kulkevat jänteen suunnassa.
+	vec2 n = (texture(folds, UV * vec2(5.0, 1.1)).xy - 0.5) * 1.5;
+	n += (texture(folds, UV * vec2(17.0, 5.0) + 0.37).xy - 0.5) * 0.7;
+	float pucker = exp(-seam * 13.0) + 0.45 * exp(-half_seam * 9.0);
+	float near = clamp(0.012 / (fwidth(UV.y) + 0.0005), 0.0, 1.0);
+	n.y += pucker * near * 0.32 * sin(UV.y * 190.0 + 5.0 * hash(floor(cell + 0.5)) + n.x * 6.0);
+	n += (1.0 - inflate) * (texture(folds, UV * vec2(3.0, 2.0) + 0.1).xy - 0.5) * 3.0;
+	NORMAL_MAP = vec3(n * 0.5 + 0.5, 1.0);
+	NORMAL_MAP_DEPTH = 1.0;
+
+	float tone = mix(0.93, 1.06, hash(floor(cell) + 3.0)) * mix(0.80, 1.12, texture(stain, UV * vec2(2.5, 1.0)).r);
+	// Repeämätön kudosruudukko näkyy vain läheltä
+	vec2 rip = abs(fract(UV * vec2(9.4, 3.7) * 9.0) - 0.5);
+	float grid = 1.0 - smoothstep(0.0, 0.05 + fwidth(UV.x) * 84.0, 0.5 - max(rip.x, rip.y));
+	tone *= 1.0 - 0.10 * grid * clamp(0.012 / (fwidth(UV.x) * 9.4 + 0.001), 0.0, 1.0);
+	float layers = clamp(tape + hem + 0.35 * stitch + 0.3 * panel, 0.0, 1.0);
+	ALBEDO = clamp(cloth * tone * (1.0 - 0.30 * layers) * mix(1.0, 0.45, inside), 0.0, 1.0);
+	ROUGHNESS = 0.92;
+	SPECULAR = 0.12;
+	// Läpi kuultava valo: kaksinkertaiset saumat ja kennoseinät jäävät tummiksi
+	float wall = smoothstep(0.0, 0.13, seam) * mix(0.8, 1.0, smoothstep(0.0, 0.10, half_seam));
+	BACKLIGHT = clamp(glow * tone * wall * (1.0 - 0.6 * layers) * mix(0.62, 0.2, inside) * (1.0 + n.x * 0.5), 0.0, 1.0);
 }

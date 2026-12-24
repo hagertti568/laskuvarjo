@@ -7,6 +7,9 @@ const PLANE_SPEED := 90.0
 const RAMP_TIME := 6.0         ## Ramppi alkaa aueta
 const GREEN_TIME := 24.0       ## Vihreä valo syttyy
 const GREEN_LENGTH := 25.0
+const WALK_SPEED := 1.9
+const RUN_SPEED := 4.8
+const FLIP_FLOOR := 550.0       ## Tätä matalammalla voltteja ei enää aloiteta
 const WARPS := [1, 2, 4, 8]
 const O2_LIMIT := 4200.0       ## Tämän yläpuolella tarvitaan happea
 const O2_SECONDS := 1000.0
@@ -44,6 +47,10 @@ var _cabin_time := 0.0
 var _local := Vector3.ZERO      # pelaajan paikka koneen koordinaateissa
 var _face := 0.0                # kulkusuunta matkustamossa, 0 = kohti perää
 var _auto_run := false
+var _run_speed := WALK_SPEED
+var _exit_flip := JumpPhysics.Flip.NONE   # voltti, joka alkaa rampin reunalta
+var _open_after_flip := false
+var _leap := 0.0                # ponnistuksen voima 0..1
 var _look := Vector2.ZERO       # hiirikameran poikkeama: yaw, pitch (astetta)
 var _look_idle := 0.0
 var _air_time := 0.0
@@ -118,9 +125,9 @@ func _setup_input() -> void:
 	var keys := {
 		fwd = [KEY_W, KEY_UP], back = [KEY_S, KEY_DOWN], left = [KEY_A, KEY_LEFT], right = [KEY_D, KEY_RIGHT],
 		action = [KEY_SPACE], oxygen = [KEY_O], nvg = [KEY_N], time_warp = [KEY_T], pause = [KEY_ESCAPE, KEY_P],
-		view = [KEY_V], mute = [KEY_M], fullscreen = [KEY_F11],
+		run = [KEY_SHIFT], flip = [KEY_F], view = [KEY_V], mute = [KEY_M], fullscreen = [KEY_F11],
 	}
-	var pads := {action = JOY_BUTTON_A, oxygen = JOY_BUTTON_X, nvg = JOY_BUTTON_Y, time_warp = JOY_BUTTON_RIGHT_SHOULDER, view = JOY_BUTTON_RIGHT_STICK, pause = JOY_BUTTON_START}
+	var pads := {action = JOY_BUTTON_A, run = JOY_BUTTON_LEFT_STICK, flip = JOY_BUTTON_LEFT_SHOULDER, oxygen = JOY_BUTTON_X, nvg = JOY_BUTTON_Y, time_warp = JOY_BUTTON_RIGHT_SHOULDER, view = JOY_BUTTON_RIGHT_STICK, pause = JOY_BUTTON_START}
 	var axes := {fwd = [JOY_AXIS_LEFT_Y, -1.0], back = [JOY_AXIS_LEFT_Y, 1.0], left = [JOY_AXIS_LEFT_X, -1.0], right = [JOY_AXIS_LEFT_X, 1.0]}
 	for a in keys:
 		if InputMap.has_action(a): continue
@@ -203,6 +210,9 @@ func start(i: int) -> void:
 	_local = Vector3(0.0, 0, -1.2)
 	_face = 0.0
 	_auto_run = false
+	_run_speed = WALK_SPEED
+	_exit_flip = JumpPhysics.Flip.NONE
+	_open_after_flip = false
 	_look = Vector2.ZERO
 	warp = 1
 	mask_on = false
@@ -222,7 +232,7 @@ func start(i: int) -> void:
 	player.visible = true
 	player.scale = Vector3.ONE
 	chute.visible = false
-	var spots := [Vector3(-0.55, 0, 3.6), Vector3(0.50, 0, 2.7), Vector3(-0.75, 0, -7.2)]
+	var spots := [Vector3(-0.55, 0, 3.6), Vector3(0.50, 0, 2.7), Vector3(0.55, 0, -4.9)]
 	for k in 3:
 		_team[k].merge({local = spots[k], jumper = null, exit_at = 0.0, slot = k, landed = false}, true)
 		_team[k].body.visible = true
@@ -256,8 +266,8 @@ func hint() -> String:
 		return "O: pue happinaamari ennen rampin avautumista"
 	if state == State.CABIN:
 		if signal_state == 2:
-			return "Välilyönti tai W: hyppää rampilta"
-		return "WASD: kävele rampille. Hyppää, kun valo vaihtuu vihreäksi."
+			return "Välilyönti: juokse ja hyppää   F: hyppää voltilla (S + F taaksepäin)"
+		return "WASD: kävele   Shift: juokse   Hyppää, kun valo vaihtuu vihreäksi."
 	if state != State.AIR:
 		return ""
 	var j := jumper
@@ -266,7 +276,7 @@ func hint() -> String:
 			return ""
 		if j.pos.y - TerrainMath.DZ_HEIGHT < mission.open_window[1] or (mission.distance > 0.0 and _air_time > 3.0):
 			return "Välilyönti: avaa varjo"
-		return "W: liu’u eteenpäin   A ja D: käänny   S: jarruta   T: nopeuta aikaa"
+		return "W: liu’u eteenpäin   A ja D: käänny   S: jarruta   F: voltti   T: nopeuta aikaa"
 	if j.inflate < 1.0:
 		return "Varjo avautuu"
 	if j.stall > 1.8:
@@ -310,6 +320,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		warp = WARPS[(WARPS.find(warp) + 1) % WARPS.size()]
 	elif e.is_action_pressed("action"):
 		press_action()
+	elif e.is_action_pressed("flip"):
+		press_flip(Input.get_axis("back", "fwd"), Input.get_axis("left", "right"))
 
 
 func _notification(what: int) -> void:
@@ -352,7 +364,21 @@ func press_action() -> void:
 		else:
 			say("Odota vihreää valoa", Color(1, 0.35, 0.25), 1.5)
 	elif state == State.AIR and jumper.mode == JumpPhysics.Mode.FALL and _air_time > 1.6:
-		_open(false)
+		if jumper.flip == JumpPhysics.Flip.NONE: _open(false)
+		else: _open_after_flip = true      # voltti pyöritetään ensin loppuun
+
+
+## Voltin suunta tulee ohjauksesta: W tai ei mitään = eteen, S = taakse, A ja D = sivulle.
+func press_flip(fwd: float, side: float) -> void:
+	var kind := JumpPhysics.Flip.FRONT
+	if fwd < -0.4: kind = JumpPhysics.Flip.BACK
+	elif absf(side) > 0.4: kind = JumpPhysics.Flip.LEFT if side < 0.0 else JumpPhysics.Flip.RIGHT
+	if state == State.CABIN:
+		if signal_state == 2: _exit_flip = kind
+		press_action()
+	elif state == State.AIR and jumper.mode == JumpPhysics.Mode.FALL:
+		if agl < FLIP_FLOOR: say("Liian matalalla volttiin. Avaa varjo!", Color(1, 0.4, 0.25), 2.0)
+		else: JumpPhysics.start_flip(jumper, kind)
 
 
 func read_controls() -> JumpPhysics.Controls:
@@ -360,6 +386,8 @@ func read_controls() -> JumpPhysics.Controls:
 	var c := JumpPhysics.Controls.new(f, Input.get_axis("left", "right"), maxf(0.0, -f))
 	if not Input.is_action_pressed("action"): _space_free = true
 	elif _space_free: c.brake = 1.0
+	c.run = Input.is_action_pressed("run")
+	c.flip = Input.is_action_pressed("flip")
 	return c
 
 
@@ -408,6 +436,7 @@ func effective_warp() -> int:
 	if state != State.AIR or _exit_view > 0.0:
 		return 1
 	if jumper.mode == JumpPhysics.Mode.FALL:
+		if jumper.flip != JumpPhysics.Flip.NONE: return 1
 		var margin: float = jumper.pos.y - TerrainMath.DZ_HEIGHT - mission.open_call
 		if warp > 1 and margin < 500.0 and margin > 0.0: warp = 1
 		return mini(warp, 4)
@@ -458,14 +487,20 @@ func _step_cabin(dt: float, c: JumpPhysics.Controls) -> void:
 	var side := Vector3(-cos(a), 0, -sin(a))
 	var move := ahead * c.fwd + side * c.turn
 	if _auto_run: move = Vector3(-_local.x * 0.4, 0, 1.0)
-	var speed := 3.4 if _auto_run else 1.9
 	if move.length() > 1.0: move = move.normalized()
+	var running := _auto_run or (c.run and move.length() > 0.1)
+	_run_speed = move_toward(_run_speed, RUN_SPEED if running else WALK_SPEED, dt * 7.0)
+	var speed := _run_speed
 	_local += move * speed * dt
 	player.walk_speed = move.length() * speed
 	if move.length() > 0.1:
 		_face = lerp_angle(_face, atan2(-move.x, move.z), 1.0 - exp(-dt * 9.0))
 	if first_person and not _auto_run: _face = a
-	var limit_x := 1.0 if _local.z < Aircraft.RAMP_Z else 1.05
+	var limit_x := 0.78 if _local.z < Aircraft.RAMP_Z else 1.05
+	if _local.z < CabinProps.CARGO_END:
+		# Kuorman väliin mahtuu vain keskeltä: leveämmältä kävellessä kuorma pysäyttää.
+		if absf(_local.x) > CabinProps.CARGO_AISLE + 0.12: _local.z = CabinProps.CARGO_END
+		else: limit_x = CabinProps.CARGO_AISLE
 	_local.x = clampf(_local.x, -limit_x, limit_x)
 	var end := Aircraft.EXIT_Z + 0.4
 	if aircraft.ramp_open < 1.0: end = Aircraft.RAMP_Z - 0.6
@@ -478,9 +513,16 @@ func _step_cabin(dt: float, c: JumpPhysics.Controls) -> void:
 func _exit_plane() -> void:
 	state = State.AIR
 	var p := aircraft.transform * (_local + Vector3.UP * Soldier.HIP)
-	jumper = JumpPhysics.Jumper.new(p, JumpPhysics.heading_vec(mission.heading) * PLANE_SPEED + Vector3.UP * 0.6, mission.heading)
+	# Juoksuvauhti vie taaksepäin koneeseen nähden, ja ponnistus nostaa hyppääjän kaareen.
+	var pace := inverse_lerp(WALK_SPEED, RUN_SPEED, _run_speed)
+	var v := JumpPhysics.heading_vec(mission.heading) * (PLANE_SPEED - _run_speed) + Vector3.UP * lerpf(0.6, 2.8, pace)
+	jumper = JumpPhysics.Jumper.new(p, v, mission.heading)
+	_leap = pace
 	_air_time = 0.0
 	_exit_view = 2.4
+	if _exit_flip != JumpPhysics.Flip.NONE:
+		JumpPhysics.start_flip(jumper, _exit_flip)
+		_exit_view = 3.0
 	_space_free = false
 	_look = Vector2.ZERO
 	_landed_time = 0.0
@@ -497,7 +539,14 @@ func _open(reserve: bool) -> void:
 func _step_air(dt: float, c: JumpPhysics.Controls) -> void:
 	_air_time += dt
 	_exit_view = maxf(0.0, _exit_view - dt)
+	if agl < FLIP_FLOOR and _air_time > 1.0 or _open_after_flip: c.flip = false
+	var flips := jumper.flips
 	JumpPhysics.step(jumper, c, mission.wind, dt)
+	if jumper.flips > flips:
+		say("Voltti!" if jumper.flips == 1 else "%d volttia!" % jumper.flips, Color(1, 0.62, 0.2), 1.6)
+	if _open_after_flip and jumper.flip == JumpPhysics.Flip.NONE:
+		_open_after_flip = false
+		_open(false)
 	var p := jumper.pos
 	var ground := TerrainMath.ground(p.x, p.z)
 	agl = p.y - Soldier.HIP - ground
@@ -551,7 +600,7 @@ func _land(surface: String) -> void:
 	last_result = {
 		dist = Vector2(j.pos.x, j.pos.z).length(), sink = sink, hspeed = Vector2(j.vel.x, j.vel.z).length(),
 		surface = surface, reserve = j.reserve, detected = detected, dead = dead,
-		open_agl = maxf(0.0, j.open_alt - TerrainMath.DZ_HEIGHT), window = mission.open_window,
+		open_agl = maxf(0.0, j.open_alt - TerrainMath.DZ_HEIGHT), window = mission.open_window, flips = j.flips,
 	}
 	last_score = JumpPhysics.score(last_result)
 	if surface != "puu": j.pos.y = TerrainMath.ground(j.pos.x, j.pos.z) + Soldier.HIP
@@ -740,7 +789,7 @@ func _view_cabin(dt: float) -> void:
 
 func _view_air(dt: float) -> void:
 	var j := jumper
-	var spin := smoothstep(0.0, 1.0, _air_time / 1.8)          # hyppy kasvot perään päin, sitten kääntö ilmavirtaan
+	var spin := smoothstep(0.0, 1.0, j.turned)          # hyppy kasvot perään päin, sitten kääntö ilmavirtaan
 	_pose_jumper(player, chute, j, dt, spin)
 	_look_idle += dt
 	if _look_idle > 2.5 and j.mode != JumpPhysics.Mode.DOWN:
@@ -788,6 +837,7 @@ func _view_first_person(dt: float, spin: float) -> void:
 	var shake := Vector3(sin(j.time * 47.0), sin(j.time * 53.0), 0.0) * (0.006 if fall else 0.0)
 	cam.position = player.eye_position(0.10 * spin if fall else 0.17 * open) + shake
 	cam.basis = Basis(Vector3.UP, -deg_to_rad(_cam_heading)) * Basis(Vector3.RIGHT, deg_to_rad(pitch)) * Basis(Vector3.BACK, -j.bank * 0.55)
+	cam.basis *= JumpPhysics.flip_basis(j, true)
 	cam.fov = lerpf(cam.fov, 80.0, 1.0 - exp(-dt * 4.0))
 
 
@@ -798,8 +848,14 @@ func _pose_jumper(body: Soldier, wing: Parachute, j: JumpPhysics.Jumper, dt: flo
 		var tilt := lerpf(-0.15, -PI * 0.5 - 0.45 * maxf(0.0, j.track) + 0.3 * maxf(0.0, -j.track), spin)
 		body.basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, tilt + sin(j.time * 1.7) * 0.05) * Basis(Vector3.UP, sin(j.time * 1.1) * 0.05) * Basis(Vector3.BACK, 0.0)
 		body.basis = Basis(JumpPhysics.heading_vec(j.heading), j.bank) * body.basis
-		body.pose("fall", k, "track", clampf(j.track, 0.0, 1.0))
-		body.fall_arms(clampf(j.track, 0.0, 1.0), k)
+		body.basis *= JumpPhysics.flip_basis(j)
+		if j.flip != JumpPhysics.Flip.NONE and j.flip_angle < TAU * 0.80:
+			body.pose("tuck", 1.0 - exp(-dt * 11.0))
+		elif body == player and _leap > 0.3 and j.time < 0.45:
+			body.pose("leap", 1.0 - exp(-dt * 12.0))
+		else:
+			body.pose("fall", k, "track", clampf(j.track, 0.0, 1.0))
+			body.fall_arms(clampf(j.track, 0.0, 1.0), k)
 		body.show_toggles(false)
 		body.flutter(j.time, 1.0)
 		wing.visible = false
@@ -847,4 +903,4 @@ func _view_team(t: Dictionary, dt: float) -> void:
 		_soldier_in_cabin(t.body, t.local, 0.0)
 		t.body.look(sin(_cabin_time * 0.7 + t.slot * 2.0) * 0.35)
 		return
-	_pose_jumper(t.body, t.chute, t.jumper, dt, smoothstep(0.0, 1.0, t.jumper.time / 1.8))
+	_pose_jumper(t.body, t.chute, t.jumper, dt, smoothstep(0.0, 1.0, t.jumper.turned))

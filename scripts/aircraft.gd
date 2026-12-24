@@ -54,7 +54,7 @@ func set_lamps(color: Color, energy: float, sky: Color, sky_energy: float) -> vo
 	_material("Lamp").emission = color
 	for l in _lamps:
 		l.light_color = color
-		l.light_energy = energy
+		l.light_energy = energy * 2.0
 
 
 ## Runko, siivet, moottorit ja potkurit mallista (C-130 Transport, hjmediastudios, CC BY 3.0).
@@ -95,7 +95,7 @@ static func _material(id: String) -> Material:
 			m = MeshKit.worn_metal(Color(0.20, 0.205, 0.19), 0.7, 0.2)
 			m.disable_ambient_light = true
 		"Interior":
-			m = MeshKit.quilted(Color(0.235, 0.24, 0.215))
+			m = MeshKit.quilted(Color(0.31, 0.335, 0.285))
 			m.uv1_scale = Vector3.ONE * 1.5
 			m.normal_scale = 0.32
 			m.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -121,8 +121,6 @@ func _build_cabin() -> void:
 	rib.disable_ambient_light = true
 	var floor_mat := MeshKit.worn_metal(Color(0.13, 0.13, 0.12), 0.55, 0.4, 0.8)
 	floor_mat.disable_ambient_light = true
-	var web := MeshKit.webbing(Color(0.30, 0.055, 0.04))
-	web.disable_ambient_light = true
 	var steel := MeshKit.mat(Color(0.30, 0.30, 0.29), 0.4, 0.7)
 	steel.disable_ambient_light = true
 	var crate := MeshKit.mat(Color(0.14, 0.15, 0.10), 0.8)
@@ -130,21 +128,12 @@ func _build_cabin() -> void:
 
 	# Mallin katosta puuttuu kaistale etuosasta
 	MeshKit.box(self, Vector3(1.1, 0.04, 9.4), _material("Interior"), Vector3(0, 3.19, FLOOR_FRONT + 4.6))
-	MeshKit.box(self, Vector3(0.8, 1.9, 0.06), rib, Vector3(0, 0.95, FLOOR_FRONT + 0.1))
-	MeshKit.box(self, Vector3(3.05, 0.12, RAMP_Z - FLOOR_FRONT), floor_mat, Vector3(0, -0.064, (RAMP_Z + FLOOR_FRONT) * 0.5))
+	MeshKit.box(self, Vector3(1.90, 0.03, RAMP_Z - FLOOR_FRONT), floor_mat, Vector3(0, -0.019, (RAMP_Z + FLOOR_FRONT) * 0.5))
 	for s in [-1.0, 1.0]:
-		MeshKit.box(self, Vector3(0.42, 0.05, 12.0), web, Vector3(s * 1.32, 0.45, -2.6))
-		MeshKit.box(self, Vector3(0.03, 0.75, 12.0), web, Vector3(s * 1.60, 0.95, -2.6), Vector3(0, 0, s * -8))
-		MeshKit.rod(self, Vector3(s * 1.12, 0.45, -8.6), Vector3(s * 1.12, 0.45, 3.4), 0.022, steel)
-		for i in 9:
-			MeshKit.rod(self, Vector3(s * 1.12, 0.0, -8.6 + i * 1.5), Vector3(s * 1.12, 0.45, -8.6 + i * 1.5), 0.016, steel)
-		# Laukaisuvaijerit ja putkistoa katossa
-		MeshKit.rod(self, Vector3(s * 0.75, 2.55, FLOOR_FRONT), Vector3(s * 0.75, 2.55, 6.4), 0.012, steel)
-		MeshKit.rod(self, Vector3(s * 1.35, 2.62, FLOOR_FRONT), Vector3(s * 1.35, 2.62, 5.0), 0.045, rib)
-		MeshKit.rod(self, Vector3(s * 1.62, 2.20, FLOOR_FRONT), Vector3(s * 1.62, 2.20, 4.9), 0.035, rib)
 		MeshKit.rod(self, Vector3(s * 0.95, 0.012, FLOOR_FRONT), Vector3(s * 0.95, 0.012, RAMP_Z), 0.03, steel)
 		MeshKit.capsule(self, 0.09, 0.55, crate, Vector3(s * 1.58, 1.55, 4.1))
 		MeshKit.box(self, Vector3(0.30, 0.55, 0.65), crate, Vector3(s * 1.52, 1.0, 4.85))
+	add_child(CabinProps.new())
 	# Turvavyö aukon yli, roikkuu hieman kuten referenssikuvassa
 	for i in 8:
 		var a := -1.0 + i * 0.25

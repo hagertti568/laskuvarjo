@@ -24,7 +24,9 @@ Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 1
 | Näppäin | Toiminto |
 | --- | --- |
 | WASD tai nuolet | Kävely koneessa, asento vapaapudotuksessa, varjon ohjaus |
+| Shift | Juoksu koneessa |
 | Välilyönti | Hyppy rampilta, varjon avaus, loppuveto ennen maata |
+| F | Voltti rampilta tai vapaapudotuksessa: suunta W, S, A tai D, pohjassa pyörii lisää |
 | Hiiri | Kameran kääntö |
 | V | Ensimmäinen tai kolmas persoona |
 | O | Happinaamari (tarvitaan yli 4 200 metrissä) |
@@ -40,6 +42,7 @@ Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukoval
 - `scripts/jump_physics.gd`: vapaapudotuksen ja varjon fysiikka sekä pisteet.
 - `scripts/game.gd`: pelin kulku, kamera ja ryhmän muut hyppääjät.
 - `scripts/aircraft.gd`, `soldier.gd`, `parachute.gd`: kone, hyppääjät ja varjo. Liikkeet lasketaan koodissa.
+- `scripts/cabin_props.gd`: ruuman istuimet, kuorma, putket ja muut varusteet.
 - `models/`: koneen ja hyppääjän 3D-mallit pelin muodossa. `tools/` sisältää skriptit, joilla ne on tehty alkuperäisistä Blender-tiedostoista.
 - `scripts/world.gd` ja `shaders/`: maasto, puut, talot, taivas ja tilavuuspilvet.
 - `scripts/texture_kit.gd` ja `mesh_kit.gd`: pintatekstuurit ja materiaalit, jotka luodaan käynnistyksessä.

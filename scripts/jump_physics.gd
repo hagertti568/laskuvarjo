@@ -10,8 +10,12 @@ const CANOPY_SINK := 4.2        ## Varjon vajoama ilman jarruja
 const BRAKE_SPEED := 6.0
 const BRAKE_SINK := 3.6
 const AAD_HEIGHT := 300.0       ## Varalaukaisin avaa varavarjon tässä korkeudessa maasta
+const FLIP_RATE := 6.4          ## Voltin pyörimisnopeus (rad/s)
+const FLIP_POINTS := 25
+const FLIP_MAX_POINTS := 100
 
 enum Mode { FALL, CANOPY, DOWN }
+enum Flip { NONE, FRONT, BACK, LEFT, RIGHT }
 
 
 class Jumper:
@@ -32,6 +36,12 @@ class Jumper:
 	var open_alt := -1.0
 	var reserve := false
 	var time := 0.0
+	var turned := 0.0           ## Hypyn jälkeinen kääntyminen perästä ilmavirtaan 0..1, odottaa voltin ajan
+	var flip := Flip.NONE
+	var flip_angle := 0.0
+	var flip_rate := 0.0
+	var flip_upright := false   ## Voltti alkoi pystyasennosta rampilta
+	var flips := 0
 
 	func _init(p: Vector3, v: Vector3, h: float) -> void:
 		pos = p
@@ -44,6 +54,8 @@ class Controls:
 	var fwd := 0.0
 	var turn := 0.0
 	var brake := 0.0
+	var run := false
+	var flip := false
 
 	func _init(f := 0.0, t := 0.0, b := 0.0) -> void:
 		fwd = f
@@ -80,7 +92,52 @@ static func deploy(j: Jumper, reserve := false) -> bool:
 	j.inflate = 0.0
 	j.open_alt = j.pos.y
 	j.reserve = reserve
+	j.flip = Flip.NONE
+	j.flip_angle = 0.0
 	return true
+
+
+static func start_flip(j: Jumper, kind: Flip) -> bool:
+	if j.mode != Mode.FALL or j.flip != Flip.NONE:
+		return false
+	j.flip = kind
+	j.flip_angle = 0.0
+	j.flip_rate = 2.5
+	j.flip_upright = j.turned < 0.4
+	return true
+
+
+## Voltti kiihtyy, pyörii ja hidastuu niin, että se päättyy lähtöasentoon.
+## Kun c.flip on pohjassa, seuraava kierros jatkuu ilman pysähdystä.
+static func _step_flip(j: Jumper, c: Controls, dt: float) -> void:
+	if j.flip == Flip.NONE:
+		j.turned = minf(1.0, j.turned + dt / 1.8)
+		return
+	var want := FLIP_RATE if c.flip else clampf((TAU - j.flip_angle) * 5.0, 1.8, FLIP_RATE)
+	j.flip_rate += (want - j.flip_rate) * minf(1.0, dt * 9.0)
+	j.flip_angle += j.flip_rate * dt
+	if j.flip_angle >= TAU:
+		j.flips += 1
+		if c.flip:
+			j.flip_angle -= TAU
+		else:
+			j.flip = Flip.NONE
+			j.flip_angle = 0.0
+
+
+## Voltin kierto hyppääjän omissa akseleissa, tai kameran akseleissa silmien kuvaa varten.
+static func flip_basis(j: Jumper, eyes := false) -> Basis:
+	match j.flip:
+		Flip.FRONT: return Basis(Vector3.RIGHT, -j.flip_angle)
+		Flip.BACK: return Basis(Vector3.RIGHT, j.flip_angle)
+		Flip.LEFT, Flip.RIGHT:
+			var s := -1.0 if j.flip == Flip.LEFT else 1.0
+			return Basis(Vector3.FORWARD if j.flip_upright or eyes else Vector3.UP, s * j.flip_angle)
+	return Basis.IDENTITY
+
+
+static func flip_score(flips: int) -> int:
+	return mini(FLIP_MAX_POINTS, flips * FLIP_POINTS)
 
 
 static func step(j: Jumper, c: Controls, wind: Dictionary, dt: float) -> void:
@@ -95,6 +152,9 @@ static func step(j: Jumper, c: Controls, wind: Dictionary, dt: float) -> void:
 
 
 static func _step_fall(j: Jumper, c: Controls, w: Vector3, rho: float, dt: float) -> void:
+	_step_flip(j, c, dt)
+	if j.flip != Flip.NONE:
+		c = Controls.new()
 	j.track += (c.fwd - j.track) * minf(1.0, dt * 2.5)
 	j.turn += (c.turn - j.turn) * minf(1.0, dt * 3.0)
 	j.heading = fposmod(j.heading + j.turn * 75.0 * dt, 360.0)
@@ -189,10 +249,10 @@ static func canopy_pilot(j: Jumper, target: Vector3, wind: Dictionary, agl: floa
 	return Controls.new(0.0, turn, 1.0 if agl < 5.0 else 0.0)
 
 
-## Pisteet: tarkkuus 500, lasku 200, näkymättömyys 200, avaus 100.
+## Pisteet: tarkkuus 500, lasku 200, näkymättömyys 200, avaus 100. Volteista saa lisää enintään 100.
 static func score(r: Dictionary) -> Dictionary:
 	if r.dead:
-		return {accuracy = 0, landing = 0, stealth = 0, opening = 0, total = 0}
+		return {accuracy = 0, landing = 0, stealth = 0, opening = 0, flips = 0, total = 0}
 	var accuracy := roundi(500.0 * pow(clampf(1.0 - (r.dist - 8.0) / 600.0, 0.0, 1.0), 1.6))
 	var soft := clampf(1.0 - (r.sink - 1.8) / 6.0, 0.0, 1.0) * clampf(1.25 - r.hspeed / 28.0, 0.0, 1.0)
 	var landing := roundi((200.0 if r.surface == "maa" else 60.0) * soft)
@@ -203,5 +263,6 @@ static func score(r: Dictionary) -> Dictionary:
 	elif r.open_agl > r.window[1]:
 		off = (r.open_agl - r.window[1]) / 1500.0
 	var opening := 0 if r.reserve else roundi(100.0 * clampf(1.0 - off, 0.0, 1.0))
-	return {accuracy = accuracy, landing = landing, stealth = stealth, opening = opening,
-			total = accuracy + landing + stealth + opening}
+	var flips := flip_score(r.get("flips", 0))
+	return {accuracy = accuracy, landing = landing, stealth = stealth, opening = opening, flips = flips,
+			total = accuracy + landing + stealth + opening + flips}

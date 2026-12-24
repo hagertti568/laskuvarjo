@@ -23,6 +23,8 @@ const POSES := {
 	track = {arm = Vector3(-0.30, 0, 0.55), fore = Vector3(-0.05, 0, 0.1), leg = Vector3(-0.05, 0, 0.13), shin = Vector3(-0.10, 0, 0), foot = -0.9, spine = -0.05, hand = 0.6, grip = 0.05},
 	canopy = {arm = Vector3(0.10, 0, 2.60), fore = Vector3(0.25, 0, 0.35), leg = Vector3(0.24, 0, 0.07), shin = Vector3(-0.34, 0, 0), foot = -0.25, spine = 0.0, hand = 0.0, grip = 1.0},
 	brake = {arm = Vector3(0.25, 0, 0.75), fore = Vector3(0.9, 0, 0.3), leg = Vector3(0.42, 0, 0.05), shin = Vector3(-0.52, 0, 0), foot = 0.05, spine = -0.05, hand = 0.0, grip = 1.0},
+	leap = {arm = Vector3(0.55, 0, 1.15), fore = Vector3(0.55, 0, 0.35), leg = Vector3(0.45, 0, 0.12), shin = Vector3(-0.95, 0, 0), foot = -0.35, spine = 0.05, hand = 0.5, grip = 0.4},
+	tuck = {arm = Vector3(0.85, 0, 0.22), fore = Vector3(0.80, 0, -0.25), leg = Vector3(1.95, 0, 0.16), shin = Vector3(-2.05, 0, 0), foot = -0.3, spine = -0.45, hand = 1.0, grip = 0.7},
 	land = {arm = Vector3(0.4, 0, 0.35), fore = Vector3(0.7, 0, 0), leg = Vector3(0.75, 0, 0.10), shin = Vector3(-1.25, 0, 0), foot = 0.5, spine = -0.40, hand = 0.8, grip = 0.5},
 }
 

@@ -95,3 +95,15 @@ static func quilt() -> ImageTexture:
 static func grit() -> ImageTexture:
 	return _normal("grit", 128, 1.2, func(x: float, y: float) -> float:
 		return TerrainMath.hash2(int(x * 64.0), int(y * 64.0)) * 0.8 + 0.4 * TerrainMath.hash2(int(x * 128.0) + 500, int(y * 128.0)))
+
+
+## Ohuen varjokankaan laskokset.
+static func folds() -> ImageTexture:
+	if not _cache.has("folds"):
+		var img := _noise_image(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.022, 3, 256, false)
+		img.clear_mipmaps()
+		img.convert(Image.FORMAT_RGBA8)
+		img.bump_map_to_normal_map(5.0)
+		img.generate_mipmaps()
+		_cache.folds = ImageTexture.create_from_image(img)
+	return _cache.folds
