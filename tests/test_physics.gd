@@ -32,24 +32,36 @@ func _initialize() -> void:
 	check(j.sink < 1.8, "loppuveto pehmentää laskun %.1f m/s" % j.sink)
 	run(j, full, 6.0)
 	check(j.sink > 7.0, "liian pitkä jarrutus sakkaa")
-	# Voltit: napautus on yksi kierros, pohjassa pitäminen jatkaa.
-	for kind in [Physics.Flip.FRONT, Physics.Flip.BACK, Physics.Flip.LEFT, Physics.Flip.RIGHT]:
+	# Temput: napautus on yksi kierros, pohjassa pitäminen jatkaa, akselit voi yhdistää.
+	for t in [[Vector2(1, 0), "Etuvoltti"], [Vector2(-1, 0), "Takavoltti"], [Vector2(0, 1), "Rollaus"], [Vector2(0, -1), "Rollaus"]]:
 		j = Physics.Jumper.new(Vector3(0, 3000, 0), Vector3(0, -50, 0), 0.0)
-		Physics.start_flip(j, kind)
+		run(j, none, 2.0)
+		Physics.start_spin(j, t[0])
 		run(j, none, 0.5)
-		var mid := j.flip_angle > 1.5
+		var mid: bool = j.spin.length() > 1.5
 		run(j, none, 1.5)
-		check(mid and j.flips == 1 and j.flip == Physics.Flip.NONE, "voltti suuntaan %d pyörähtää kerran" % kind)
-	var hold := Physics.Controls.new()
-	hold.flip = true
-	Physics.start_flip(j, Physics.Flip.FRONT)
-	run(j, hold, 2.6)
+		check(mid and j.turns == [t[1]] and Physics.steady(j), "%s pyörähtää kerran" % t[1])
+	var hold := Physics.Controls.new(-1.0, 0.0)
+	hold.trick = true
+	run(j, hold, 3.0)
 	run(j, none, 1.5)
-	check(j.flips >= 3 and j.flip == Physics.Flip.NONE, "pohjassa pyörii useamman kierroksen: %d" % j.flips)
-	Physics.start_flip(j, Physics.Flip.BACK)
+	check(j.turns.count("Takavoltti") >= 3 and Physics.steady(j), "pohjassa pyörii vapaasti: %d" % j.turns.count("Takavoltti"))
+	hold.turn = 1.0
+	run(j, hold, 1.5)
+	hold.fwd = 1.0
+	run(j, hold, 0.3)
+	run(j, none, 2.0)
+	check("Kierrevoltti" in j.turns and Physics.steady(j), "voltti ja rollaus yhtä aikaa, suunnan vaihto kesken")
+	for id in [Physics.Pose.BACK, Physics.Pose.HEAD_DOWN, Physics.Pose.SIT, Physics.Pose.BELLY]:
+		j = Physics.Jumper.new(Vector3(0, 3000, 0), Vector3(0, -50, 0), 0.0) if id == Physics.Pose.BACK else j
+		j.pose = id
+		j.pos.y = 2000.0
+		run(j, none, 9.0)
+		print("  %s %.0f m/s" % [Physics.POSES[id].name, -j.vel.y])
+		check(Physics.steady(j) == (id == Physics.Pose.BELLY), "asento %s" % Physics.POSES[id].name)
+	Physics.start_spin(j, Vector2(-1, 0))
 	Physics.deploy(j)
-	check(j.flip == Physics.Flip.NONE and not Physics.start_flip(j, Physics.Flip.FRONT), "varjon alla ei pyöri volttia")
-	check(Physics.flip_score(2) == 50 and Physics.flip_score(9) == Physics.FLIP_MAX_POINTS, "volttipisteillä on yläraja")
+	check(Physics.trick_basis(j).is_equal_approx(Basis.IDENTITY) and not Physics.start_spin(j, Vector2(1, 0)), "varjon alla ei trikkailla")
 	_play_all.call_deferred()
 
 
@@ -68,6 +80,8 @@ func _play_all() -> void:
 	check(game.last_result.get("reserve", false) and not game.last_result.dead, "varalaukaisin avaa varavarjon")
 	# Ilman happinaamaria tajunta katoaa.
 	game.start(1)
+	game.skip_intro()
+	game.press_action()
 	for k in 3000: if game.playing(): game.advance(1.0 / 30.0, Physics.Controls.new())
 	check(game.last_result.is_empty() and game.hypoxia >= 1.0, "hapen puute keskeyttää hypyn")
 	print("%d virhettä" % failures)
@@ -76,22 +90,26 @@ func _play_all() -> void:
 	quit(1 if failures else 0)
 
 
-## Voltti rampin reunalta ja varjon avaus kesken toisen voltin.
+## Voltti rampin reunalta ja varjon avaus kesken tempun pää alaspäin.
 func _jump_with_flip(game: Node3D) -> void:
 	game.start(0)
 	var none := Physics.Controls.new()
-	while game.signal_state != 2: game.advance(1.0 / 30.0, none)
-	game.press_flip(0.0, 0.0)
+	check(game.in_intro(), "tehtävä alkaa alkukohtauksella")
+	while game.in_intro(): game.advance(1.0 / 30.0, none)
+	check(game.signal_state == 2 and absf(game._local.x) < 0.01, "ohjaus alkaa käytävältä vihreällä valolla")
+	game.press_trick(0.0, 0.0)
 	while game.state == game.State.CABIN: game.advance(1.0 / 30.0, none)
-	check(game.jumper.flip == Physics.Flip.FRONT and game._leap > 0.9, "juoksu ja voltti rampin reunalta")
+	check(game.jumper.spin_rate.x > 0.0 and game._leap > 0.9, "juoksu ja voltti rampin reunalta")
 	for k in 90: game.advance(1.0 / 30.0, none)
-	check(game.jumper.flips == 1 and game.jumper.turned > 0.5, "rampin voltti pyörii loppuun")
-	game.press_flip(-1.0, 0.0)
+	check(game.jumper.turns == ["Etuvoltti"] and game.jumper.turned > 0.5, "rampin voltti pyörii loppuun")
+	game.set_pose(Physics.Pose.HEAD_DOWN)
+	for k in 60: game.advance(1.0 / 30.0, none)
+	game.press_trick(0.0, 1.0)
 	game.advance(0.1, none)
 	game.press_action()
-	check(game.jumper.mode == Physics.Mode.FALL, "varjo odottaa voltin loppua")
-	for k in 45: game.advance(1.0 / 30.0, none)
-	check(game.jumper.mode == Physics.Mode.CANOPY and game.jumper.flips == 2, "varjo avautuu voltin jälkeen")
+	check(game.jumper.mode == Physics.Mode.FALL, "varjo odottaa tempun loppua")
+	for k in 60: game.advance(1.0 / 30.0, none)
+	check(game.jumper.mode == Physics.Mode.CANOPY and game.jumper.turns.size() == 2, "varjo avautuu, kun hyppääjä on vatsallaan")
 
 
 func _play(game: Node3D, i: int) -> void:

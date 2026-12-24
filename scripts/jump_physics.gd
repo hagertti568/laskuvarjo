@@ -10,12 +10,18 @@ const CANOPY_SINK := 4.2        ## Varjon vajoama ilman jarruja
 const BRAKE_SPEED := 6.0
 const BRAKE_SINK := 3.6
 const AAD_HEIGHT := 300.0       ## Varalaukaisin avaa varavarjon tässä korkeudessa maasta
-const FLIP_RATE := 6.4          ## Voltin pyörimisnopeus (rad/s)
-const FLIP_POINTS := 25
-const FLIP_MAX_POINTS := 100
+const SPIN_RATE := 6.4          ## Voltin ja rollauksen pyörimisnopeus (rad/s)
 
 enum Mode { FALL, CANOPY, DOWN }
-enum Flip { NONE, FRONT, BACK, LEFT, RIGHT }
+enum Pose { BELLY, BACK, HEAD_DOWN, SIT }
+
+## Vapaapudotuksen asennot. pitch ja roll = kääntö vatsa-asennosta (rad), speed = muutos rajanopeuteen (m/s).
+const POSES := {
+	Pose.BELLY: {name = "Vatsalento", pitch = 0.0, roll = 0.0, speed = 0.0},
+	Pose.BACK: {name = "Selkälento", pitch = 0.0, roll = PI, speed = 3.0},
+	Pose.HEAD_DOWN: {name = "Pää alaspäin", pitch = -PI * 0.5, roll = PI, speed = 22.0},
+	Pose.SIT: {name = "Istumalento", pitch = PI * 0.5, roll = 0.0, speed = 14.0},
+}
 
 
 class Jumper:
@@ -37,11 +43,14 @@ class Jumper:
 	var reserve := false
 	var time := 0.0
 	var turned := 0.0           ## Hypyn jälkeinen kääntyminen perästä ilmavirtaan 0..1, odottaa voltin ajan
-	var flip := Flip.NONE
-	var flip_angle := 0.0
-	var flip_rate := 0.0
-	var flip_upright := false   ## Voltti alkoi pystyasennosta rampilta
-	var flips := 0
+	var pose := Pose.BELLY
+	var pose_pitch := 0.0       ## Asennon nykyinen kääntö, seuraa asentoa pehmeästi
+	var pose_roll := 0.0
+	var pose_speed := 0.0
+	var spin := Vector2.ZERO    ## Kesken oleva kierros: x = voltti (+ eteen), y = rollaus (+ oikealle), -TAU..TAU
+	var spin_rate := Vector2.ZERO
+	var upright := false        ## Sivuvoltti alkoi pystyasennosta rampilta
+	var turns: Array[String] = []   ## Valmiit kierrokset järjestyksessä
 
 	func _init(p: Vector3, v: Vector3, h: float) -> void:
 		pos = p
@@ -55,7 +64,7 @@ class Controls:
 	var turn := 0.0
 	var brake := 0.0
 	var run := false
-	var flip := false
+	var trick := false
 
 	func _init(f := 0.0, t := 0.0, b := 0.0) -> void:
 		fwd = f
@@ -92,52 +101,85 @@ static func deploy(j: Jumper, reserve := false) -> bool:
 	j.inflate = 0.0
 	j.open_alt = j.pos.y
 	j.reserve = reserve
-	j.flip = Flip.NONE
-	j.flip_angle = 0.0
+	j.spin = Vector2.ZERO
+	j.spin_rate = Vector2.ZERO
+	j.pose = Pose.BELLY
 	return true
 
 
-static func start_flip(j: Jumper, kind: Flip) -> bool:
-	if j.mode != Mode.FALL or j.flip != Flip.NONE:
+static func spinning(j: Jumper) -> bool:
+	return j.spin != Vector2.ZERO or j.spin_rate != Vector2.ZERO
+
+
+## Vatsallaan ja paikallaan, jolloin varjon voi avata.
+static func steady(j: Jumper) -> bool:
+	return not spinning(j) and j.pose == Pose.BELLY and absf(j.pose_pitch) < 0.25 and absf(j.pose_roll) < 0.3
+
+
+## Aloittaa kierroksen: dir.x = voltti eteen (+) tai taakse (-), dir.y = rollaus oikealle (+) tai vasemmalle (-).
+static func start_spin(j: Jumper, dir: Vector2) -> bool:
+	if j.mode != Mode.FALL or dir == Vector2.ZERO:
 		return false
-	j.flip = kind
-	j.flip_angle = 0.0
-	j.flip_rate = 2.5
-	j.flip_upright = j.turned < 0.4
+	if not spinning(j): j.upright = j.turned < 0.4
+	for i in 2:
+		if dir[i] != 0.0 and j.spin[i] == 0.0: j.spin_rate[i] = 2.5 * signf(dir[i])
 	return true
 
 
-## Voltti kiihtyy, pyörii ja hidastuu niin, että se päättyy lähtöasentoon.
-## Kun c.flip on pohjassa, seuraava kierros jatkuu ilman pysähdystä.
-static func _step_flip(j: Jumper, c: Controls, dt: float) -> void:
-	if j.flip == Flip.NONE:
-		j.turned = minf(1.0, j.turned + dt / 1.8)
-		return
-	var want := FLIP_RATE if c.flip else clampf((TAU - j.flip_angle) * 5.0, 1.8, FLIP_RATE)
-	j.flip_rate += (want - j.flip_rate) * minf(1.0, dt * 9.0)
-	j.flip_angle += j.flip_rate * dt
-	if j.flip_angle >= TAU:
-		j.flips += 1
-		if c.flip:
-			j.flip_angle -= TAU
-		else:
-			j.flip = Flip.NONE
-			j.flip_angle = 0.0
+## Kun c.trick on pohjassa, suunnat pyörittävät hyppääjää vapaasti ja molempia akseleita voi käyttää yhtä aikaa.
+## Kun ohjaus loppuu, aloitettu kierros pyörii loppuun ja pysähtyy lähtöasentoon.
+static func _step_spin(j: Jumper, c: Controls, dt: float) -> void:
+	var drive := Vector2.ZERO
+	if c.trick:
+		drive = Vector2(c.fwd if absf(c.fwd) > 0.4 else 0.0, c.turn if absf(c.turn) > 0.4 else 0.0).sign()
+		# Ilman suuntaa jatketaan samaan suuntaan
+		if drive == Vector2.ZERO: drive = j.spin_rate.sign()
+	if not spinning(j):
+		if drive != Vector2.ZERO: start_spin(j, drive)
+		else: j.turned = minf(1.0, j.turned + dt / 1.8)
+	for i in 2:
+		if drive[i] == 0.0 and j.spin[i] == 0.0 and j.spin_rate[i] == 0.0: continue
+		var dir := drive[i]
+		if dir == 0.0: dir = signf(j.spin_rate[i]) if j.spin_rate[i] != 0.0 else signf(j.spin[i])
+		var left := TAU - j.spin[i] * dir if j.spin[i] * dir >= 0.0 else -j.spin[i] * dir
+		var want := SPIN_RATE if drive[i] != 0.0 else clampf(left * 5.0, 1.8, SPIN_RATE)
+		j.spin_rate[i] = lerpf(j.spin_rate[i], want * dir, minf(1.0, dt * 9.0))
+		var before := j.spin[i]
+		j.spin[i] += j.spin_rate[i] * dt
+		var full := absf(j.spin[i]) >= TAU
+		if full:
+			j.turns.append(_turn_name(j, i))
+			j.spin[i] -= TAU * signf(j.spin[i])
+		if drive[i] == 0.0 and (full or before * j.spin[i] < 0.0):
+			j.spin[i] = 0.0
+			j.spin_rate[i] = 0.0
 
 
-## Voltin kierto hyppääjän omissa akseleissa, tai kameran akseleissa silmien kuvaa varten.
-static func flip_basis(j: Jumper, eyes := false) -> Basis:
-	match j.flip:
-		Flip.FRONT: return Basis(Vector3.RIGHT, -j.flip_angle)
-		Flip.BACK: return Basis(Vector3.RIGHT, j.flip_angle)
-		Flip.LEFT, Flip.RIGHT:
-			var s := -1.0 if j.flip == Flip.LEFT else 1.0
-			return Basis(Vector3.FORWARD if j.flip_upright or eyes else Vector3.UP, s * j.flip_angle)
-	return Basis.IDENTITY
+static func _turn_name(j: Jumper, axis: int) -> String:
+	var other := absf(j.spin_rate[1 - axis]) > 3.0
+	if other: return "Kierrevoltti"
+	if axis == 0: return "Etuvoltti" if j.spin.x > 0.0 else "Takavoltti"
+	if j.upright: return "Sivuvoltti"
+	return "Rollaus" if j.pose in [Pose.BELLY, Pose.BACK] else "Piruetti"
 
 
-static func flip_score(flips: int) -> int:
-	return mini(FLIP_MAX_POINTS, flips * FLIP_POINTS)
+## Asento vaihtuu pehmeästi. Vaakalennossa pystyasennot putoavat nopeammin.
+static func _step_pose(j: Jumper, dt: float) -> void:
+	var p: Dictionary = POSES[j.pose]
+	j.pose_pitch = move_toward(j.pose_pitch, p.pitch, dt * (1.2 + 4.0 * minf(1.0, absf(p.pitch - j.pose_pitch))))
+	j.pose_roll = move_toward(j.pose_roll, p.roll, dt * (1.2 + 4.8 * minf(1.0, absf(p.roll - j.pose_roll))))
+	j.pose_speed += (p.speed - j.pose_speed) * minf(1.0, dt * 0.8)
+
+
+## Asennon ja pyörimisen kierto vatsa-asennosta, hyppääjän omissa akseleissa.
+static func trick_basis(j: Jumper) -> Basis:
+	var roll := Basis(Vector3.FORWARD if j.upright and j.spin.y != 0.0 else Vector3.UP, j.spin.y)
+	return Basis(Vector3.RIGHT, j.pose_pitch - j.spin.x) * roll * Basis(Vector3.UP, j.pose_roll)
+
+
+## Sama pyöriminen silmien kuvaan. Asento ei käännä kuvaa, jotta suunnan näkee koko ajan.
+static func eye_basis(j: Jumper) -> Basis:
+	return Basis(Vector3.RIGHT, -j.spin.x) * Basis(Vector3.FORWARD, j.spin.y)
 
 
 static func step(j: Jumper, c: Controls, wind: Dictionary, dt: float) -> void:
@@ -152,14 +194,17 @@ static func step(j: Jumper, c: Controls, wind: Dictionary, dt: float) -> void:
 
 
 static func _step_fall(j: Jumper, c: Controls, w: Vector3, rho: float, dt: float) -> void:
-	_step_flip(j, c, dt)
-	if j.flip != Flip.NONE:
+	_step_spin(j, c, dt)
+	_step_pose(j, dt)
+	if spinning(j):
 		c = Controls.new()
+	elif j.pose in [Pose.HEAD_DOWN, Pose.SIT]:
+		c = Controls.new(0.0, c.turn)
 	j.track += (c.fwd - j.track) * minf(1.0, dt * 2.5)
 	j.turn += (c.turn - j.turn) * minf(1.0, dt * 3.0)
 	j.heading = fposmod(j.heading + j.turn * 75.0 * dt, 360.0)
 	j.bank = j.turn * 0.35
-	var vt := FALL_SPEED + (16.0 if j.track > 0.0 else 5.0) * j.track
+	var vt := FALL_SPEED + (16.0 if j.track > 0.0 else 5.0) * j.track + j.pose_speed
 	var k := G / (vt * vt) * rho
 	var rel := j.vel - w
 	var sp := rel.length()
@@ -249,10 +294,10 @@ static func canopy_pilot(j: Jumper, target: Vector3, wind: Dictionary, agl: floa
 	return Controls.new(0.0, turn, 1.0 if agl < 5.0 else 0.0)
 
 
-## Pisteet: tarkkuus 500, lasku 200, näkymättömyys 200, avaus 100. Volteista saa lisää enintään 100.
+## Pisteet: tarkkuus 500, lasku 200, näkymättömyys 200, avaus 100.
 static func score(r: Dictionary) -> Dictionary:
 	if r.dead:
-		return {accuracy = 0, landing = 0, stealth = 0, opening = 0, flips = 0, total = 0}
+		return {accuracy = 0, landing = 0, stealth = 0, opening = 0, total = 0}
 	var accuracy := roundi(500.0 * pow(clampf(1.0 - (r.dist - 8.0) / 600.0, 0.0, 1.0), 1.6))
 	var soft := clampf(1.0 - (r.sink - 1.8) / 6.0, 0.0, 1.0) * clampf(1.25 - r.hspeed / 28.0, 0.0, 1.0)
 	var landing := roundi((200.0 if r.surface == "maa" else 60.0) * soft)
@@ -263,6 +308,5 @@ static func score(r: Dictionary) -> Dictionary:
 	elif r.open_agl > r.window[1]:
 		off = (r.open_agl - r.window[1]) / 1500.0
 	var opening := 0 if r.reserve else roundi(100.0 * clampf(1.0 - off, 0.0, 1.0))
-	var flips := flip_score(r.get("flips", 0))
-	return {accuracy = accuracy, landing = landing, stealth = stealth, opening = opening, flips = flips,
-			total = accuracy + landing + stealth + opening + flips}
+	return {accuracy = accuracy, landing = landing, stealth = stealth, opening = opening,
+			total = accuracy + landing + stealth + opening}

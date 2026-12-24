@@ -17,6 +17,8 @@ Sotilaallinen laskuvarjopeli Godotilla. Hypyt lähtevät C-130-tyyppisen kuljetu
 | HALO: Yön varjo | 9 000 m | Pitkä vapaapudotus yöllä, varjo auki vasta alle 1 500 metrissä |
 | HAHO: Pitkä liito | 8 200 m | Varjo auki heti, 17 km liitoa kahden tutkan ohi talviaamuna |
 
+Tehtävä alkaa lyhyellä alkukohtauksella ruumassa. Ohjaus siirtyy sinulle, kun hahmo on noussut penkiltä ja vihreä valo palaa. **Välilyönti** ohittaa kohtauksen.
+
 Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 100.
 
 ## Ohjaus
@@ -26,7 +28,9 @@ Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 1
 | WASD tai nuolet | Kävely koneessa, asento vapaapudotuksessa, varjon ohjaus |
 | Shift | Juoksu koneessa |
 | Välilyönti | Hyppy rampilta, varjon avaus, loppuveto ennen maata |
-| F | Voltti rampilta tai vapaapudotuksessa: suunta W, S, A tai D, pohjassa pyörii lisää |
+| F + W tai S | Voltti eteen tai taakse, rampilta tai vapaapudotuksessa. Pohjassa pyörii niin kauan kuin haluat |
+| F + A tai D | Rollaus vasemmalle tai oikealle. Voltin ja rollauksen voi yhdistää |
+| 1, 2, 3, 4 | Asento: vatsallaan, selällään, pää alaspäin, istuen |
 | Hiiri | Kameran kääntö |
 | V | Ensimmäinen tai kolmas persoona |
 | O | Happinaamari (tarvitaan yli 4 200 metrissä) |
@@ -41,6 +45,7 @@ Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukoval
 - `scripts/missions.gd`: tehtävät, tuuli, korkeudet ja valaistus. Helpoin paikka aloittaa muokkaus.
 - `scripts/jump_physics.gd`: vapaapudotuksen ja varjon fysiikka sekä pisteet.
 - `scripts/game.gd`: pelin kulku, kamera ja ryhmän muut hyppääjät.
+- `scripts/intro.gd`: alkukohtauksen ajoitus, kuvakulmat, istumapaikat ja käsimerkit.
 - `scripts/aircraft.gd`, `soldier.gd`, `parachute.gd`: kone, hyppääjät ja varjo. Liikkeet lasketaan koodissa.
 - `scripts/cabin_props.gd`: ruuman istuimet, kuorma, putket ja muut varusteet.
 - `models/`: koneen ja hyppääjän 3D-mallit pelin muodossa. `tools/` sisältää skriptit, joilla ne on tehty alkuperäisistä Blender-tiedostoista.

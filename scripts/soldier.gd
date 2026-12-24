@@ -26,6 +26,12 @@ const POSES := {
 	brake = {arm = Vector3(0.25, 0, 0.75), fore = Vector3(0.9, 0, 0.3), leg = Vector3(0.42, 0, 0.05), shin = Vector3(-0.52, 0, 0), foot = 0.05, spine = -0.05, hand = 0.0, grip = 1.0},
 	leap = {arm = Vector3(0.55, 0, 1.15), fore = Vector3(0.55, 0, 0.35), leg = Vector3(0.45, 0, 0.12), shin = Vector3(-0.95, 0, 0), foot = -0.35, spine = 0.05, hand = 0.5, grip = 0.4},
 	tuck = {arm = Vector3(0.85, 0, 0.22), fore = Vector3(0.80, 0, -0.25), leg = Vector3(1.95, 0, 0.16), shin = Vector3(-2.05, 0, 0), foot = -0.3, spine = -0.45, hand = 1.0, grip = 0.7},
+	twist = {arm = Vector3(0.75, 0, 0.12), fore = Vector3(1.75, 0, -0.55), leg = Vector3(0.0, 0, 0.03), shin = Vector3(-0.12, 0, 0), foot = -0.7, spine = 0.02, hand = 0.9, grip = 0.7},
+	back = {arm = Vector3(0.45, 0, 1.35), fore = Vector3(0.30, 0, 0.35), leg = Vector3(0.70, 0, 0.26), shin = Vector3(-0.95, 0, 0), foot = -0.1, spine = -0.18, hand = 0.2, grip = 0.10},
+	dive = {arm = Vector3(-0.15, 0, 1.15), fore = Vector3(0.20, 0, 0.25), leg = Vector3(0.10, 0, 0.42), shin = Vector3(-0.30, 0, 0), foot = -0.7, spine = 0.05, hand = 0.3, grip = 0.05},
+	sit = {arm = Vector3(-0.10, 0, 1.60), fore = Vector3(0.20, 0, 0.90), leg = Vector3(1.40, 0, 0.24), shin = Vector3(-1.45, 0, 0), foot = 0.05, spine = 0.02, hand = 0.2, grip = 0.10},
+	bench = {arm = Vector3(0.42, 0, 0.10), fore = Vector3(0.62, 0, -0.10), leg = Vector3(1.42, 0, 0.13), shin = Vector3(-1.42, 0, 0), foot = 0.0, spine = 0.0, hand = 0.2, grip = 0.25},
+	rise = {arm = Vector3(-0.15, 0, 0.16), fore = Vector3(0.70, 0, 0.0), leg = Vector3(1.00, 0, 0.10), shin = Vector3(-1.28, 0, 0), foot = 0.28, spine = -0.62, hand = 0.8, grip = 0.35},
 	land = {arm = Vector3(0.4, 0, 0.35), fore = Vector3(0.7, 0, 0), leg = Vector3(0.75, 0, 0.10), shin = Vector3(-1.25, 0, 0), foot = 0.5, spine = -0.40, hand = 0.8, grip = 0.5},
 }
 
@@ -46,6 +52,7 @@ var _feet: Array[Node3D] = []
 var _toggles: Array[Node3D] = []
 var _toggle_lines: Array[Node3D] = []
 var _mask: Node3D
+var _floor_ruck: Node3D
 var _skeleton: Skeleton3D
 var _head_mesh: MeshInstance3D
 var _bones := {}               # luun numero -> nivel
@@ -56,6 +63,12 @@ var has_mask := false:
 	set(v):
 		has_mask = v
 		if _mask: _mask.visible = v
+
+## Istuessa varustereppu on lattialla jalkojen välissä, ei hyppääjän alla.
+var sitting := false:
+	set(v):
+		sitting = v
+		if _floor_ruck: _floor_ruck.visible = v
 
 ## Ensimmäisen persoonan kuvassa oma pää piilotetaan kameran edestä.
 var head_visible := true:
@@ -128,6 +141,12 @@ static func _material(id: String) -> Material:
 func _build_torso() -> void:
 	_spine = _joint(self, Vector3(0, 0.06, 0))
 	_ruck = _joint(self, RUCK_JOINT)
+	_floor_ruck = preload("res://models/ruck.glb").instantiate()
+	add_child(_floor_ruck)
+	_floor_ruck.visible = false
+	for mi: MeshInstance3D in _floor_ruck.find_children("*", "MeshInstance3D", true, false):
+		for k in mi.mesh.get_surface_count():
+			mi.set_surface_override_material(k, _material(mi.mesh.surface_get_material(k).resource_name))
 
 
 func _build_head(black: Material, strap: Material) -> void:
@@ -208,6 +227,8 @@ func _process(dt: float) -> void:
 	# Taakse heilahtava reisi työntää varustereppua edellään, muuten se roikkuu suorassa
 	var back := minf(0.0, minf(_legs[0].rotation.x, _legs[1].rotation.x))
 	_ruck.rotation.x = lerpf(_ruck.rotation.x, back * 0.75, 1.0 - exp(-dt * 14.0))
+	_ruck.scale = Vector3.ONE * (0.001 if sitting else 1.0)
+	_floor_ruck.position = Vector3(0, -hip_height() + 0.005, -0.50)
 	var inv := global_transform.affine_inverse()
 	for b in _bones:
 		_skeleton.set_bone_pose(b, inv * _bones[b].global_transform)
@@ -336,6 +357,37 @@ func _reach(i: int, target: Vector3, elbow_hint: Vector3, k: float) -> void:
 	_arms[i].quaternion = _arms[i].quaternion.slerp(upper.get_rotation_quaternion(), k)
 	_fores[i].quaternion = _fores[i].quaternion.slerp((upper.inverse() * lower).get_rotation_quaternion(), k)
 	_turn(_hands[i], Vector3.ZERO, k)
+
+
+## Käsimerkki asennon päälle. amount = 0..1, phase = liikkeen vaihe.
+func gesture(id: String, amount: float, phase := 0.0) -> void:
+	if amount <= 0.001: return
+	match id:
+		"one":          # yksi sormi pystyssä
+			_reach(1, Vector3(0.33, 0.80, -0.24), Vector3(0.8, -1.0, -0.1), amount)
+			_fingers_to(1, [0.0, 1.0, 1.0, 1.0, 1.8], amount)
+		"thumb":        # peukalo ylös
+			_reach(1, Vector3(0.20, 0.30, -0.42), Vector3(0.8, -1.0, 0.1), amount)
+			_turn(_hands[1], Vector3(0, -1.45, 0), amount)
+			_fingers_to(1, [1.0, 1.0, 1.0, 1.0, -0.35], amount)
+		"rise":         # kämmenet ylöspäin, kädet nousevat: nouskaa
+			for i in 2:
+				var s := -1.0 if i == 0 else 1.0
+				_reach(i, Vector3(s * 0.33, lerpf(0.16, 0.62, phase), -0.40), Vector3(s, -0.8, 0.2), amount)
+				_turn(_hands[i], Vector3(0.0, s * 2.9, 0), amount)
+				_fingers_to(i, [0.05, 0.05, 0.05, 0.05, 0.0], amount)
+		"point":        # vasen käsi osoittaa rampille
+			_reach(0, Vector3(-0.70, 0.46, -0.10), Vector3(-0.2, -1.0, 0.2), amount)
+			_fingers_to(0, [0.0, 1.0, 1.0, 1.0, 0.9], amount)
+
+
+## Sormet yksitellen etusormesta peukaloon: 0 = suorana, 1 = koukussa.
+func _fingers_to(i: int, curl: Array, k: float) -> void:
+	for f in 4:
+		_turn(_fingers[i][f][0], Vector3(0.05 + curl[f] * 1.40, 0, 0), k)
+		_turn(_fingers[i][f][1], Vector3(0.05 + curl[f] * 1.60, 0, 0), k)
+	_turn(_fingers[i][4][0], Vector3(curl[4] * 0.55, 0, 0), k)
+	_turn(_fingers[i][4][1], Vector3(curl[4] * 0.70, 0, 0), k)
 
 
 ## Luun kanta: -Y osoittaa luun suuntaan ja kämmen (-Z) eteen tai alas.

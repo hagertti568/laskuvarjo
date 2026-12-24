@@ -150,14 +150,13 @@ func _helmet(pos: Vector3) -> void:
 func _gear_on_seats(s: float) -> void:
 	if s < 0.0:
 		_pack(Vector3(-1.29, 0.47, -4.55), 8.0)
-		_pack(Vector3(-1.29, 0.47, -1.25), -6.0, "tan")
-		_helmet(Vector3(-1.28, 0.52, -0.80))
+		_pack(Vector3(-1.29, 0.47, -3.05), -6.0, "tan")
+		_helmet(Vector3(-1.28, 0.52, -2.55))
 		_box("canvas", Vector3(0.32, 0.10, 0.42), Vector3(-1.28, 0.52, 2.1), Vector3(0, 9, 4))
 		_box("tan", Vector3(0.30, 0.07, 0.38), Vector3(-1.28, 0.605, 2.1), Vector3(0, -4, 4))
 	else:
 		_pack(Vector3(1.29, 0.47, -2.95), 172.0, "tan")
 		_helmet(Vector3(1.28, 0.52, -4.45))
-		_helmet(Vector3(1.28, 0.52, 0.40))
 		_pack(Vector3(1.29, 0.47, 2.05), 185.0)
 	# Tavaraa istuinten alla
 	for i in 4:

@@ -24,13 +24,11 @@ const KEYS := [
 	["WASD / nuolet", "Kävely, asennon ja varjon ohjaus"],
 	["Välilyönti", "Hyppy rampilta, varjon avaus, loppuveto"],
 	["Shift", "Juoksu koneessa"],
-	["F", "Voltti, suunta W, S, A tai D"],
-	["Hiiri", "Kameran kääntö"],
-	["V", "Ensimmäinen tai kolmas persoona"],
-	["O", "Happinaamari"],
-	["N", "Pimeänäkölaite"],
-	["T", "Ajan nopeutus"],
-	["Esc", "Tauko"],
+	["F + WASD", "Voltit ja rollaus, pohjassa pyörii"],
+	["1, 2, 3, 4", "Vatsa, selkä, pää alas, istuma"],
+	["Hiiri, V", "Kameran kääntö, ensimmäinen persoona"],
+	["O, N", "Happinaamari, pimeänäkölaite"],
+	["T, Esc", "Ajan nopeutus, tauko"],
 ]
 
 var _font := preload("res://fonts/teksti.woff2")
@@ -272,15 +270,14 @@ func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, r
 	if not r.is_empty():
 		for k in [["Tarkkuus", "%d m maalista" % r.dist, s.accuracy, 500], ["Laskeutuminen", "vajoama %.1f m/s" % r.sink, s.landing, 200],
 				["Näkymättömyys", "havaittu" if r.detected >= 1.0 else ("tutka näki hetken" if r.detected > 0.0 else "ei havaintoja"), s.stealth, 200],
-				["Varjon avaus", "varavarjo" if r.reserve else "%d m maasta" % (roundi(r.open_agl / 10.0) * 10), s.opening, 100],
-				["Voltit", "ei yhtään" if r.flips == 0 else ("1 voltti" if r.flips == 1 else "%d volttia" % r.flips), s.flips, JumpPhysics.FLIP_MAX_POINTS]]:
+				["Varjon avaus", "varavarjo" if r.reserve else "%d m maasta" % (roundi(r.open_agl / 10.0) * 10), s.opening, 100]]:
 			var row := HBoxContainer.new()
 			box.add_child(row)
 			var a := _label(row, k[0], 26, SAND, _bold)
 			a.custom_minimum_size.x = 200
 			var b := _label(row, k[1], 23, Color(SAND, 0.75))
 			b.size_flags_horizontal = SIZE_EXPAND_FILL
-			_label(row, "%d / %d" % [k[2], k[3]], 26, ORANGE if k[2] >= k[3] * 0.5 or k[0] == "Voltit" else Color(0.95, 0.4, 0.3), _bold)
+			_label(row, "%d / %d" % [k[2], k[3]], 26, ORANGE if k[2] >= k[3] * 0.5 else Color(0.95, 0.4, 0.3), _bold)
 			var bar := ProgressBar.new()
 			bar.max_value = k[3]
 			bar.value = k[2]

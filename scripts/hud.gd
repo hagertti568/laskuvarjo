@@ -56,6 +56,10 @@ func _text(pos: Vector2, s: String, size: int, col := SAND, f: Font = null, alig
 func _draw() -> void:
 	if game == null or not game.playing():
 		return
+	if game.in_intro():
+		_draw_intro()
+		_draw_message()
+		return
 	if game.state == game.State.CABIN:
 		_draw_cabin()
 	else:
@@ -67,15 +71,24 @@ func _draw() -> void:
 	_draw_message()
 
 
+## Alkukohtauksen elokuvapalkit ja tehtävän nimi ulkokuvan päällä.
+func _draw_intro() -> void:
+	var bar := size.y * 0.105
+	draw_rect(Rect2(0, 0, size.x, bar), Color.BLACK)
+	draw_rect(Rect2(0, size.y - bar, size.x, bar), Color.BLACK)
+	var t: float = game._cabin_time
+	var a := smoothstep(0.4, 1.1, t) * (1.0 - smoothstep(3.0, 3.5, t))
+	if a > 0.0:
+		var m: Dictionary = game.mission
+		_text(Vector2(70, size.y - bar - 74), m.name, 58, Color(SAND, a), stencil)
+		_text(Vector2(72, size.y - bar - 34), "%s, %s metriä" % [m.type, _num(m.alt)], 27, Color(ORANGE, a), bold)
+
+
 func _draw_cabin() -> void:
-	var t: float = game.green_in()
 	var x := size.x * 0.5
 	if game.signal_state == 2:
 		draw_rect(Rect2(x - 150, 30, 300, 62), Color(0.05, 0.42, 0.12, 0.88))
 		_text(Vector2(x, 74), "VIHREÄ VALO", 38, Color.WHITE, stencil, HORIZONTAL_ALIGNMENT_CENTER)
-	else:
-		draw_rect(Rect2(x - 150, 30, 300, 62), Color(0.45, 0.05, 0.03, 0.88))
-		_text(Vector2(x, 74), "Hyppyyn %d s" % ceili(t), 34, Color.WHITE, bold, HORIZONTAL_ALIGNMENT_CENTER)
 	var m: Dictionary = game.mission
 	var y := size.y - 150
 	draw_rect(Rect2(28, y - 34, 330, 154), PANEL)
@@ -234,6 +247,9 @@ func _draw_message() -> void:
 	if game.message_time > 0.0:
 		var a := clampf(game.message_time * 2.0, 0.0, 1.0)
 		_text(Vector2(x, size.y * 0.24), game.message, 40, Color(game.message_color, a), stencil, HORIZONTAL_ALIGNMENT_CENTER)
+	if game.trick_time > 0.0:
+		var label: String = game.trick + (" × %d" % game.trick_count if game.trick_count > 1 else "")
+		_text(Vector2(x, size.y * 0.33), label, 32, Color(SAND, clampf(game.trick_time * 1.5, 0.0, 1.0)), bold, HORIZONTAL_ALIGNMENT_CENTER)
 	var hint: String = game.hint()
 	if hint != "":
 		var w := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 44

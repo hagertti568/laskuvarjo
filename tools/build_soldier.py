@@ -429,8 +429,20 @@ def shell(half_width, y0, y1, depth, front, power, layers, material, step=0.0052
     v = v + n * lift.ravel()[:, None]
     # Selkäpuoli umpeen
     rim = v.copy()
-    rim[:, 2] = front(rim[:, 1]) - 0.012
-    parts = [(v, t, material), (*reduce(rim, t[:, ::-1], 300), material)]
+    rim[:, 2] = front(rim[:, 1]) - 0.030
+    # Reunakaistale sulkee raon kankaan ja selkälevyn välissä
+    r, c = Y.shape
+    i = np.arange(r * c).reshape(r, c)
+    loop = np.concatenate([i[0], i[1:, -1], i[-1, -2::-1], i[-2:0:-1, 0]])
+    after = np.roll(loop, -1)
+    k = len(v)
+    skirt = np.concatenate([np.stack([loop, after, after + k], 1), np.stack([loop, after + k, loop + k], 1)])
+    both = np.concatenate([v, rim])
+    f = np.cross(both[skirt[:, 1]] - both[skirt[:, 0]], both[skirt[:, 2]] - both[skirt[:, 0]])
+    away = both[skirt].mean(1) - [0, (y0 + y1) / 2, 0]
+    if (f[:, :2] * away[:, :2]).sum() < 0:
+        skirt = skirt[:, ::-1]
+    parts = [(v, t, material), (*reduce(rim, t[:, ::-1], 300), material), (*drop(both, skirt, np.zeros(len(both), bool)), material)]
     # Reunanauhat läppien reunoille, mutta ei päällä olevan läpän alle
     for k, (corners, _, width) in enumerate(layers):
         c = np.array(corners, float)
@@ -798,6 +810,27 @@ def export(models):
     bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_animations=False, export_vertex_color="ACTIVE", export_all_influences=False, export_materials="EXPORT", export_yup=True)
 
 
+def export_ruck():
+    """Varustereppu omana mallinaan istuvien hyppääjien jalkojen väliin, pohja origossa."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for i, (v, t, m) in enumerate(ruck()):
+        keep = v[:, 1] < 0.945
+        v, t = drop(v, t, ~keep)
+        if not len(t):
+            continue
+        o = to_object(to_blender((v - [0, 0.56, 0.20]) * [-1, 1, -1]), t, "Ruck%d" % i)
+        o.data.materials.append(bpy.data.materials.get(m) or bpy.data.materials.new(m))
+        o.data.shade_smooth()
+        o.data.set_sharp_from_angle(angle=math.radians(48))
+        uv = v[t][..., :2].reshape(-1)
+        o.data.uv_layers.new(name="UVMap").data.foreach_set("uv", uv.tolist())
+    for o in bpy.data.objects:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = bpy.data.objects[0]
+    bpy.ops.object.join()
+    bpy.ops.export_scene.gltf(filepath=OUT.replace("soldier", "ruck") if "soldier" in OUT else OUT.replace(".glb", "_ruck.glb"), export_format="GLB", export_yup=True)
+
+
 def camouflage(path, size=512):
     """Saumaton maastokuvio: vaakasuuntaisia laikkuja neljällä sävyllä."""
     rng = np.random.default_rng(4)
@@ -923,6 +956,7 @@ def main():
 
     camouflage(OUT.replace(".glb", "_camo.png"))
     export({"BodyMesh": body, "HeadMesh": head})
+    export_ruck()
 
 
 if __name__ == "__main__":
