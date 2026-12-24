@@ -176,7 +176,7 @@ func _draw_map(r: Rect2) -> void:
 	var j: JumpPhysics.Jumper = game.jumper
 	var me := Vector2(j.pos.x, j.pos.z)
 	var mid := me * 0.5
-	var span := maxf(me.length() * 1.5, 700.0)
+	var span := maxf(me.length() * 1.5, 700.0 + maxf(game.agl, 0.0) * 1.1)      # ylhäältä näkyy laajempi alue
 	draw_rect(r.grow(6), Color(0.055, 0.065, 0.045, 0.9))
 	draw_rect(r, Color(0.2, 0.24, 0.17))
 	var view := Rect2(mid - Vector2.ONE * span * 0.5, Vector2.ONE * span)

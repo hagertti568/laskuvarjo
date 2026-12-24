@@ -59,7 +59,7 @@ const float HOUSE_CELL = 62.0;
 vec3 house_at(ivec2 id) {
 	vec2 p = (vec2(id) + 0.25 + 0.5 * vec2(hash2(id + 11), hash2(id + 23))) * HOUSE_CELL;
 	float village = smoothstep(0.62, 0.78, vnoise(p / 2300.0 + 5.0 + seed_offset));
-	village *= 1.0 - 0.75 * coast.w;
+	village *= 1.0 - 0.95 * coast.w;
 	float on = max(step(hash2(id + 77), village * 0.42), step(0.988 + 0.0105 * coast.w, hash2(id + 99)));
 	if (on < 0.5 || length(p) < 480.0) return vec3(p, 0.0);
 	float h = raw_height(p);
