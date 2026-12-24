@@ -9,16 +9,19 @@ const PLACES := [
 	{id = "rannikko", name = "Aavikkoranta"},
 	{id = "metsa", name = "Metsämaa"},
 	{id = "talvi", name = "Lumimaa"},
+	{id = "meri", name = "Meri"},
+	{id = "vuoristo", name = "Vuoristo"},
 ]
+const CRAFTS := [{id = "lentokone", name = "Kuljetuskone"}, {id = "helikopteri", name = "Helikopteri"}]
 
 ## Valikon rivit: [avain, otsikko, vaihtoehdot]
-const ROWS := [["alt", "Korkeus", HEIGHTS], ["place", "Paikka", PLACES], ["weather", "Sää", Weather.LIST], ["time", "Aika", Weather.TIMES]]
-const DEFAULT := {alt = "4000", place = "rannikko", weather = "selkea", time = "paiva"}
+const ROWS := [["craft", "Kone", CRAFTS], ["alt", "Korkeus", HEIGHTS], ["place", "Paikka", PLACES], ["weather", "Sää", Weather.LIST], ["time", "Aika", Weather.TIMES]]
+const DEFAULT := {craft = "lentokone", alt = "4000", place = "rannikko", weather = "selkea", time = "paiva"}
 
 
 static func mission(o: Dictionary) -> Dictionary:
 	var m := {
-		id = "vapaa", type = "Vapaa hyppy", name = "Oma hyppy", free = true,
+		id = "vapaa", craft = o.get("craft", ""), type = "Vapaa hyppy", name = "Oma hyppy", free = true,
 		alt = float(o.alt), heading = 20.0, distance = 0.0, open_window = [800.0, 1600.0], open_call = 1200.0,
 		wind = {low = 3.0, high = 12.0, to = 60.0, veer = 25.0}, seed = Vector2(3.2, 11.7),
 		light = "day", snow = 0.0, cloud_alt = 2400.0, cover = 0.3, cloud_thick = 450.0, radars = [], radar_floor = 0.0,
@@ -29,6 +32,17 @@ static func mission(o: Dictionary) -> Dictionary:
 		"talvi":
 			m.seed = Vector2(40.7, 33.3)
 			m.snow = 1.0
+		"meri":
+			m.coast = {inland = 80.0, distance = -2600.0}
+			m.seed = Vector2(12.6, 3.3)
+			m.ground = -25.0
+			m.sea = true
+		"vuoristo":
+			m.seed = Vector2(0.5, 37.0)
+			m.mountain = true
+			m.ground = 1727.0
+			m.clearing = Vector2(60.0, 180.0)
+			m.cloud_alt = 3700.0
 	return Weather.apply(m, o.weather, o.time)
 
 

@@ -29,7 +29,7 @@ void vertex() {
 		float f = forest_at(p, h);
 		float keep = step(hash2(id + 907) * 0.88 + 0.06, f);
 		// Yksittäisiä puita peltojen reunoilla
-		keep = max(keep, step(0.985 - 0.012 * coast.w, hash2(id + 77)) * step(2.0, h) * step(300.0, length(p)));
+		keep = max(keep, step(0.985 - 0.012 * coast.w, hash2(id + 77)) * step(2.0, h) * step(300.0, length(p)) * (1.0 - mountain * step(1000.0, h)));
 		s = (0.55 + 0.75 * hash2(id + 1301)) * keep * edge * (1.0 - 0.62 * coast.w);     // rannikolla pensaita
 	}
 	float a = hash2(id + 77) * 6.283;

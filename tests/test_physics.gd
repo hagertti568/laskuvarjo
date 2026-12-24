@@ -117,7 +117,7 @@ func _jump_with_flip(game: Node3D) -> void:
 func _play_free(game: Node3D) -> void:
 	var before: Dictionary = game.best.duplicate()
 	for k in Weather.LIST.size():
-		game.free_options = {alt = FreeJump.HEIGHTS[k % 4].id, place = FreeJump.PLACES[k % 3].id, weather = Weather.LIST[k].id, time = Weather.TIMES[k % 3].id}
+		game.free_options = {alt = FreeJump.HEIGHTS[k % 4].id, craft = FreeJump.CRAFTS[k % 2].id, place = FreeJump.PLACES[k].id, weather = Weather.LIST[k].id, time = Weather.TIMES[k % 3].id}
 		game.start(FreeJump.INDEX)
 		game.mask_on = true
 		_fly(game, true)
@@ -128,8 +128,9 @@ func _play_free(game: Node3D) -> void:
 	var clear := true
 	for h in FreeJump.HEIGHTS:
 		for w in Weather.LIST:
-			var m := FreeJump.mission({alt = h.id, place = "metsa", weather = w.id, time = "yo"})
-			clear = clear and absf(m.alt - m.cloud_alt) > m.cloud_thick * 0.5 + 200.0
+			for place in ["metsa", "vuoristo"]:
+				var m := FreeJump.mission({alt = h.id, place = place, weather = w.id, time = "yo"})
+				clear = clear and absf(m.alt + m.get("ground", 0.0) - m.cloud_alt) > m.cloud_thick * 0.5 + 200.0
 	check(clear, "kone ei ole pilven sisällä")
 	game.mission_weather = "ukkonen"
 	_play(game, 0)
@@ -158,7 +159,7 @@ func _fly(game: Node3D, open: bool) -> void:
 				var aim := Vector3.ZERO
 				if game.radars.size() > 0 and Vector2(j.pos.x, j.pos.z).length() > 4500.0: aim = _around(game, j.pos)
 				c = Physics.canopy_pilot(j, aim, game.mission.wind, game.agl)
-			elif open and j.pos.y - 14.0 < game.mission.open_call: game.press_action()
+			elif open and j.pos.y - TerrainMath.dz_height() < game.mission.open_call: game.press_action()
 		game.advance(1.0 / 30.0, c)
 
 

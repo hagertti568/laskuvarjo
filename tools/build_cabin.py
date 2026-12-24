@@ -276,7 +276,7 @@ def liner():
     # Kiinnityslista maton saumassa
     for s in (-1, 1):
         x = wall_x(1.62, 0.030)
-        sweep(line((s * x, 1.62, -7.6), (s * x, 1.62, BACK - 0.05), 0.4), rect(0.05, 0.012), "Frame", (0, 1, 0))
+        sweep(line((s * x, 1.62, max(FRONT, -7.6)), (s * x, 1.62, BACK - 0.05), 0.4), rect(0.05, 0.012), "Frame", (0, 1, 0))
 
 
 def ribs():
@@ -627,7 +627,7 @@ def cargo():
 
 
 def bulkhead():
-    z = -9.06
+    z = FRONT + 0.04
     for x0, x1 in [(-1.6, -0.44), (0.44, 1.6)]:
         for y0, y1 in [(0.0, 1.05), (1.06, 2.05)]:
             x = np.linspace(x0, x1, 8)
@@ -809,8 +809,9 @@ def bake(objects, lights, image):
     return out
 
 
-def main():
-    for part in (liner, ribs, ceiling, pipes, floor, seats, gear, cargo, bulkhead):
+def build(parts, lamps, day, tail=None, plane=None, name="cabin"):
+    """Rakentaa osat, laskee valot ja tallentaa mallin. lamps ja day ovat funktioita, jotka lisäävät valot."""
+    for part in parts:
         n = len(charts)
         part()
         print(part.__name__, sum((c[0].shape[0] - 1) * (c[0].shape[1] - 1) * 2 for c in charts[n:]), "kolmiota")
@@ -820,10 +821,10 @@ def main():
     scene.cycles.samples = SAMPLES
     scene.cycles.max_bounces = scene.cycles.diffuse_bounces = 6
     scene.cycles.use_denoising = False
-    v, t = tail_faces()
+    v, t = tail() if tail else (np.zeros((3, 3)), np.zeros((0, 3), int))
     image = bpy.data.images.new("valo", SIZE, SIZE, float_buffer=True)
-    for name, (color, rough, metal) in MATERIALS.items():
-        m = bpy.data.materials.new(name)
+    for id, (color, rough, metal) in MATERIALS.items():
+        m = bpy.data.materials.new(id)
         m.use_nodes = True
         b = m.node_tree.nodes["Principled BSDF"]
         b.inputs["Base Color"].default_value = (*to_linear(color), 1)
@@ -864,36 +865,42 @@ def main():
     b.data.color_attributes.new("Color", "FLOAT_COLOR", "POINT")
     # Runko estää valon muualta kuin rampilta
     before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=PLANE)
+    if plane:
+        bpy.ops.import_scene.gltf(filepath=plane)
     extra = set(bpy.data.objects) - before
     for o in extra:
         if o.parent is None:
             o.location.y -= BACK
         o.hide_render = not o.name.startswith("Airframe")
-    lamps = [area_light("Lamp%d" % i, (0, 2.67, z + 1.1), (0, -1, 0), (0.5, 0.9), 26) for i, z in enumerate(TRUSSES[:-1])]
-    # Lamppujen ohi kattoon pääsevä valo
-    lamps += [area_light("Up%d" % i, (0, 2.30, z + 1.1), (0, 1, 0), (1.2, 1.4), 9) for i, z in enumerate(TRUSSES[:-1])]
-    day = [area_light("Day", (0, 1.55, 9.4), (0, -0.10, -1), (2.5, 2.7), 420)]
+    lamps, day = lamps(), day()
     res = bake((a, b), {"lamp": lamps, "day": day}, image)
     for g, (px, _) in res.items():
         # Kohinan tasoitus: 3 x 3 pikselin painotettu keskiarvo
         for axis in (0, 1):
             px = np.roll(px, 1, axis) * 0.25 + px * 0.5 + np.roll(px, -1, axis) * 0.25
         enc = np.sqrt(np.clip(px / SQRT_MAX, 0, 1))
-        Image.fromarray((enc * 255 + 0.5).astype(np.uint8)).save(f"{OUT}/cabin_{g}.webp", quality=92, method=6)
+        Image.fromarray((enc * 255 + 0.5).astype(np.uint8)).save(f"{OUT}/{name}_{g}.webp", quality=92, method=6)
     grey = {g: np.sqrt(np.clip(c @ [0.3, 0.6, 0.1] / SQRT_MAX, 0, 1)) for g, (_, c) in res.items()}
     col = np.stack([grey["lamp"], grey["day"], np.zeros_like(grey["day"]), np.ones_like(grey["day"])], 1).astype(np.float32)
     b.data.color_attributes[0].data.foreach_set("color", col.reshape(-1))
     for o in list(extra) + lamps + day:
         bpy.data.objects.remove(o)
-    for name, (_, rough, metal) in MATERIALS.items():
-        n = bpy.data.materials[name].node_tree
+    for id, (_, rough, metal) in MATERIALS.items():
+        n = bpy.data.materials[id].node_tree
         n.nodes["Principled BSDF"].inputs["Roughness"].default_value = rough
         n.nodes["Principled BSDF"].inputs["Metallic"].default_value = metal
         n.nodes.remove(n.nodes.active)
     print("kolmioita", sum(len(p.vertices) - 2 for o in (a, b) for p in o.data.polygons))
-    bpy.ops.export_scene.gltf(filepath=f"{OUT}/cabin.glb", export_format="GLB", export_animations=False, export_yup=True,
+    bpy.ops.export_scene.gltf(filepath=f"{OUT}/{name}.glb", export_format="GLB", export_animations=False, export_yup=True,
                               export_vertex_color="ACTIVE", export_all_vertex_colors=False)
 
 
-main()
+def plane_lamps():
+    lamps = [area_light("Lamp%d" % i, (0, 2.67, z + 1.1), (0, -1, 0), (0.5, 0.9), 26) for i, z in enumerate(TRUSSES[:-1])]
+    # Lamppujen ohi kattoon pääsevä valo
+    return lamps + [area_light("Up%d" % i, (0, 2.30, z + 1.1), (0, 1, 0), (1.2, 1.4), 9) for i, z in enumerate(TRUSSES[:-1])]
+
+
+if __name__ == "__main__":
+    build((liner, ribs, ceiling, pipes, floor, seats, gear, cargo, bulkhead), plane_lamps,
+          lambda: [area_light("Day", (0, 1.55, 9.4), (0, -0.10, -1), (2.5, 2.7), 420)], tail_faces, PLANE)

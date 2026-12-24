@@ -307,7 +307,7 @@ static func score(r: Dictionary) -> Dictionary:
 		return {accuracy = 0, landing = 0, stealth = 0, opening = 0, total = 0}
 	var accuracy := roundi(500.0 * pow(clampf(1.0 - (r.dist - 8.0) / 600.0, 0.0, 1.0), 1.6))
 	var soft := clampf(1.0 - (r.sink - 1.8) / 6.0, 0.0, 1.0) * clampf(1.25 - r.hspeed / 28.0, 0.0, 1.0)
-	var landing := roundi((200.0 if r.surface == "maa" else 60.0) * soft)
+	var landing := roundi((200.0 if r.surface == r.get("goal", "maa") else 60.0) * soft)
 	var stealth := roundi(200.0 * (1.0 - clampf(r.detected, 0.0, 1.0)))
 	var off := 0.0
 	if r.open_agl < r.window[0]:

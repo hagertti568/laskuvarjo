@@ -124,37 +124,41 @@ func _button(parent: Control, text: String, action: Callable, primary := false) 
 func show_main(best: Dictionary, weather := "") -> void:
 	var box := _new_page(0.80, 640.0)
 	box.position = Vector2(56, 26)
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", 7)
 	box.custom_minimum_size.x = 528
 	_label(box, "LASKUVARJO", 78, SAND, _stencil).add_theme_constant_override("line_spacing", -10)
-	_label(box, "HALO- ja HAHO-hyppyjä kuljetuskoneen perärampilta", 25, ORANGE, _bold)
+	_label(box, "HALO- ja HAHO-hyppyjä perärampilta", 25, ORANGE, _bold)
+	var brief := Label.new()
 	for i in Missions.LIST.size():
 		var m := Missions.LIST[i]
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(528, 118)
+		b.custom_minimum_size = Vector2(528, 46)
 		b.add_theme_stylebox_override("normal", _style(Color(0.15, 0.17, 0.115, 0.95)))
 		b.add_theme_stylebox_override("hover", _style(Color(0.21, 0.235, 0.155, 0.98), ORANGE))
 		b.add_theme_stylebox_override("pressed", _style(Color(0.11, 0.12, 0.08, 1), ORANGE))
 		b.add_theme_stylebox_override("focus", _style(Color.TRANSPARENT, ORANGE))
 		b.pressed.connect(func() -> void: mission_chosen.emit(i))
 		b.mouse_entered.connect(func() -> void: b.grab_focus())
-		b.focus_entered.connect(func() -> void: mission_hovered.emit(i))
+		b.focus_entered.connect(func() -> void:
+			brief.text = m.brief
+			mission_hovered.emit(i))
 		box.add_child(b)
-		var v := VBoxContainer.new()
-		v.mouse_filter = MOUSE_FILTER_IGNORE
-		v.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 14)
-		v.add_theme_constant_override("separation", 3)
-		b.add_child(v)
 		var row := HBoxContainer.new()
 		row.mouse_filter = MOUSE_FILTER_IGNORE
-		v.add_child(row)
-		var title := _label(row, "%s: %s" % [m.type, m.name], 29, SAND, _bold)
-		title.size_flags_horizontal = SIZE_EXPAND_FILL
-		var record: int = best.get(m.id, 0)
-		_label(row, "Paras %d" % record if record > 0 else "Ei vielä hypätty", 20, ORANGE if record > 0 else Color(SAND, 0.6))
-		var brief := _label(v, m.brief, 21, Color(SAND, 0.82))
-		brief.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 0)
+		row.offset_left = 14
+		row.offset_right = -14
+		b.add_child(row)
+		_label(row, "%s: %s" % [m.type, m.name], 26, SAND, _bold).size_flags_horizontal = SIZE_EXPAND_FILL
+		var points: int = best.get(m.id, 0)
+		_label(row, "Paras %d" % points if points > 0 else "Ei vielä hypätty", 19, ORANGE if points > 0 else Color(SAND, 0.6))
 		if i == 0: b.grab_focus.call_deferred()
+	brief.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	brief.custom_minimum_size = Vector2(528, 54)
+	brief.add_theme_font_size_override("font_size", 20)
+	brief.add_theme_color_override("font_color", SAND)
+	brief.text = Missions.LIST[0].brief
+	box.add_child(brief)
 	var free := _button(box, "Vapaa hyppy: valitse korkeus, paikka ja sää", func() -> void: free_opened.emit())
 	free.name = "free"
 	free.mouse_entered.connect(func() -> void: free.grab_focus())
@@ -191,7 +195,8 @@ func show_main(best: Dictionary, weather := "") -> void:
 ## Rivi rinnakkaisia nappeja, joista yksi on valittuna. picked saa valitun numeron.
 func _choices(parent: Control, names: Array, selected: int, picked: Callable) -> Array[Button]:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14 if names.size() < 4 else 8)
+	row.add_theme_constant_override("separation", 14 if names.size() < 4 else 6)
+	row.size_flags_horizontal = SIZE_EXPAND_FILL
 	parent.add_child(row)
 	var buttons: Array[Button] = []
 	var mark := func(level: int) -> void:
@@ -212,9 +217,9 @@ func _choices(parent: Control, names: Array, selected: int, picked: Callable) ->
 
 ## Vapaan hypyn valinnat. Tausta näyttää valitun paikan ja sään heti.
 func show_free(options: Dictionary) -> void:
-	var box := _new_page(0.80, 800.0)
+	var box := _new_page(0.80, 830.0)
 	box.position = Vector2(56, 48)
-	box.custom_minimum_size.x = 688
+	box.custom_minimum_size.x = 718
 	_label(box, "VAPAA HYPPY", 66, SAND, _stencil)
 	_label(box, "Ei tehtävää eikä pisteitä. Trikkaile rauhassa.", 25, ORANGE, _bold)
 	for r in FreeJump.ROWS:
@@ -223,10 +228,12 @@ func show_free(options: Dictionary) -> void:
 		for k in r[2].size():
 			names.append(r[2][k].name)
 			if r[2][k].id == options[r[0]]: at = k
-		_label(box, r[1], 26, SAND, _bold)
+		var line := HBoxContainer.new()
+		box.add_child(line)
+		_label(line, r[1], 26, SAND, _bold).custom_minimum_size.x = 118
 		var list: Array = r[2]
 		var key: String = r[0]
-		var buttons := _choices(box, names, at, func(i: int) -> void: free_changed.emit(key, list[i].id))
+		var buttons := _choices(line, names, at, func(i: int) -> void: free_changed.emit(key, list[i].id))
 		for i in buttons.size(): buttons[i].name = "%s%d" % [key, i]
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 10

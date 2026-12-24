@@ -26,26 +26,33 @@ float surface(vec2 p) {
 	return max(h, 0.0);
 }
 
+float drop(vec2 p) {
+	float far = max(length(p - center) - 6000.0, 0.0);
+	return far * far / 5.0e6;
+}
+
 void vertex() {
 	vec2 local = VERTEX.xz;
 	vec2 p = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 	float h;
+	// Maan kaarevuus, liioiteltuna: kaukainen horisontti taipuu alas
+	float bend = drop(p);
 	// Reunapisteet mukautetaan harvempaan tasoon, jotta saumaan ei tule rakoa.
 	float c4 = cell * 4.0;
 	if (abs(local.x) > half_size - 0.5 * cell) {
 		float a = floor(p.y / c4 + 0.001) * c4;
 		h = mix(surface(vec2(p.x, a)), surface(vec2(p.x, a + c4)), (p.y - a) / c4);
+		bend = mix(drop(vec2(p.x, a)), drop(vec2(p.x, a + c4)), (p.y - a) / c4);
 	} else if (abs(local.y) > half_size - 0.5 * cell) {
 		float a = floor(p.x / c4 + 0.001) * c4;
 		h = mix(surface(vec2(a, p.y)), surface(vec2(a + c4, p.y)), (p.x - a) / c4);
+		bend = mix(drop(vec2(a, p.y)), drop(vec2(a + c4, p.y)), (p.x - a) / c4);
 	} else {
 		h = surface(p);
 	}
 	float e = max(cell, 24.0);
 	wn = normalize(vec3(h - surface(p + vec2(e, 0.0)), e * 0.6, h - surface(p + vec2(0.0, e))));
-	// Maan kaarevuus, liioiteltuna: kaukainen horisontti taipuu alas
-	float far = max(length(p - center) - 6000.0, 0.0);
-	VERTEX.y = h - far * far / 5.0e6;
+	VERTEX.y = h - bend;
 	NORMAL = vec3(0.0, 1.0, 0.0);
 	wp = p;
 }
@@ -118,6 +125,23 @@ void fragment() {
 		ditch = 0.0;
 	}
 
+	// Vuoristo: alhaalla ruohoa, jyrkänteillä kalliota ja huipuilla lunta
+	float rock = 0.0;
+	if (mountain > 0.5) {
+		float ny = normalize(vec3(wn.x, wn.y / 0.6, wn.z)).y;
+		rock = smoothstep(0.88, 0.76, ny + (g1 - 0.5) * 0.12 + (g3 - 0.5) * 0.12);
+		vec3 alp = mix(vec3(0.085, 0.100, 0.042), vec3(0.150, 0.135, 0.070), g3) * (0.70 + 0.55 * g1);
+		alp = mix(alp, vec3(0.185, 0.168, 0.140) * (0.62 + 0.70 * g1), smoothstep(1100.0, 1700.0, h + (g3 - 0.5) * 420.0));
+		float strata = 0.5 + 0.5 * sin(h / 26.0 + g3 * 9.0 + g1 * 2.5);
+		vec3 stone = mix(vec3(0.105, 0.102, 0.100), vec3(0.250, 0.235, 0.215), g1 * 0.55 + g3 * 0.45);
+		stone *= (0.84 + 0.22 * strata) * mix(1.0, 0.70 + 0.60 * g2, near_detail);
+		field = mix(alp * mix(1.0, 0.78 + 0.44 * g2, near_detail), stone, rock);
+		float cap = smoothstep(1780.0, 2050.0, h + (g3 - 0.5) * 520.0 + (g1 - 0.5) * 180.0 - (1.0 - ny) * 700.0);
+		field = mix(field, vec3(0.72, 0.76, 0.83) * (0.90 + 0.16 * g1), cap);
+		field = mix(turf * vec3(1.5, 1.35, 1.2), field, smoothstep(45.0, 85.0, length(wp) + (g3 - 0.5) * 30.0));
+		ditch = 0.0;
+	}
+
 	// Metsä: havu- ja lehtipuulaikut, hakkuuaukeat
 	float mixf = vnoise(wp / 380.0 + 3.0);
 	vec3 trees = mix(vec3(0.020, 0.034, 0.020), vec3(0.050, 0.060, 0.026), smoothstep(0.45, 0.85, mixf));
@@ -134,7 +158,7 @@ void fragment() {
 	// Talvi: lumi peittää avomaan, metsä jää tummaksi
 	vec3 field_snow = vec3(0.70, 0.74, 0.80) * (0.90 + 0.08 * lot) * (0.90 + 0.16 * g1);
 	field_snow = mix(field_snow, vec3(0.30, 0.27, 0.22), ditch * 0.45 + smoothstep(0.68, 0.80, g2 * 0.6 + g1 * 0.4) * near_detail * 0.45);
-	field = mix(field, field_snow, snow);
+	field = mix(field, field_snow, snow * (1.0 - 0.72 * rock));
 	trees = mix(trees, trees * 1.1 + vec3(0.30, 0.33, 0.37) * smoothstep(0.45, 0.95, crowns * 0.6 + clumps * 0.4) * 0.45, snow * smoothstep(tree_range * 0.7, tree_range, length(wp - center)));
 	trees = mix(trees, field_snow * 0.75, snow * (1.0 - smoothstep(tree_range * 0.7, tree_range, length(wp - center))));
 
@@ -148,10 +172,10 @@ void fragment() {
 	float r2 = abs(wp.y + 900.0 - 420.0 * sin(wp.x / 2600.0));
 	float r3 = abs(wp.x + 3100.0 - 700.0 * sin(wp.y / 3100.0));
 	float main_d = min(r1, min(r2, r3));
-	float fade_road = clamp(11.0 / max(px, 11.0), 0.0, 1.0);
+	float fade_road = clamp(11.0 / max(px, 11.0), 0.0, 1.0) * (1.0 - mountain);
 	float road = (1.0 - smoothstep(3.6, 4.2 + px, main_d)) * fade_road;
 	float verge = (1.0 - smoothstep(5.0, 9.0 + px, main_d)) * fade_road;
-	float lane = (hash2(ivec2(lot_id.y, 19)) < 0.30 ? 1.0 - smoothstep(1.6, 2.4 + px, fract(cellp.y) * size.y) : 0.0) * clamp(5.0 / max(px, 5.0), 0.0, 1.0) * (1.0 - forest) * (1.0 - coast.w);
+	float lane = (hash2(ivec2(lot_id.y, 19)) < 0.30 ? 1.0 - smoothstep(1.6, 2.4 + px, fract(cellp.y) * size.y) : 0.0) * clamp(5.0 / max(px, 5.0), 0.0, 1.0) * (1.0 - forest) * (1.0 - coast.w) * (1.0 - mountain);
 	col = mix(col, mix(vec3(0.21, 0.185, 0.15), vec3(0.50, 0.50, 0.50), snow), lane * 0.8);
 	col = mix(col, mix(vec3(0.115, 0.115, 0.060), vec3(0.62, 0.65, 0.70), snow), verge * 0.7);
 	vec3 asphalt = mix(vec3(0.075, 0.073, 0.072), vec3(0.34, 0.35, 0.37), snow) * (0.8 + 0.4 * g1);
@@ -187,7 +211,8 @@ void fragment() {
 	float bump = near_detail * (1.0 - water) * mix(0.20, 0.10, snow);
 	float gx = texture(grunge, wp.yx / 6.3 + vec2(0.0, 0.012)).r - g2;
 	float gz = texture(grunge, wp.yx / 6.3 + vec2(0.012, 0.0)).r - g2;
-	n.xz -= bump * vec2(gx, gz) * 5.0;
+	n.xz -= bump * vec2(gx, gz) * 5.0 * (1.0 + 0.8 * rock);
+	n.xz += rock * 0.18 * (1.0 - smoothstep(4.0, 30.0, px)) * vec2(texture(grunge, wp / 47.0 + vec2(0.02, 0.0)).r - g1, texture(grunge, wp / 47.0 + vec2(0.0, 0.02)).r - g1) * 5.0;
 	float canopy_px = 1.0 - smoothstep(3.0, 11.0, px);
 	n.xz += forest * canopy_px * 0.55 * vec2(vnoise(wp / 6.0 + 0.4) - crowns, vnoise(wp / 6.0 + vec2(-0.4, 0.4)) - crowns) * 2.0;
 	vec2 wave = vec2(texture(grunge, wp / 23.0 + TIME * 0.012).r - 0.5, texture(grunge, wp.yx / 31.0 - TIME * 0.010).r - 0.5);

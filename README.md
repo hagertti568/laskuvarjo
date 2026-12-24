@@ -16,6 +16,9 @@ Sotilaallinen laskuvarjopeli Godotilla. Hypyt lähtevät C-130-tyyppisen kuljetu
 | Koulutushyppy | 4 000 m | Päivähyppy aavikkorannikolla, jossa opetellaan ohjaus |
 | HALO: Yön varjo | 9 000 m | Pitkä vapaapudotus yöllä, varjo auki vasta alle 1 500 metrissä |
 | HAHO: Pitkä liito | 8 200 m | Varjo auki heti, 17 km liitoa kahden tutkan ohi talviaamuna |
+| Vesihyppy: Veneiden luo | 3 000 m | Laskeutuminen mereen poijujen keskelle, vene noutaa hyppääjän |
+| Helikopteri: Iltahyppy | 3 500 m | Hyppy helikopterin rampilta auringonlaskussa |
+| Vuoristo: Kapea tasanne | 4 000 m | Pieni laskeutumispaikka 1 700 metrin korkeudella jyrkkien rinteiden välissä |
 
 Tehtävä alkaa lyhyellä alkukohtauksella ruumassa. Ohjaus siirtyy sinulle, kun hahmo on noussut penkiltä ja vihreä valo palaa. **Välilyönti** ohittaa kohtauksen.
 
@@ -42,7 +45,7 @@ Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukoval
 
 ## Vapaa hyppy ja sää
 
-Päävalikon **Vapaa hyppy** on hyppy ilman tehtävää ja pisteitä. Valitse korkeus (2 000, 4 000, 6 000 tai 9 000 m), paikka, sää ja vuorokaudenaika. Säät ovat selkeä, pilvinen, sivutuuli, lumisade ja ukkonen.
+Päävalikon **Vapaa hyppy** on hyppy ilman tehtävää ja pisteitä. Valitse korkeus (2 000, 4 000, 6 000 tai 9 000 m), kuljetuskone tai helikopteri, paikka, sää ja vuorokaudenaika. Säät ovat selkeä, pilvinen, sivutuuli, lumisade ja ukkonen.
 
 Tehtäviin voi vaihtaa sään päävalikon oikean alakulman napista **Tehtävien sää**.
 
@@ -54,8 +57,9 @@ Tehtäviin voi vaihtaa sään päävalikon oikean alakulman napista **Tehtävien
 - `scripts/jump_physics.gd`: vapaapudotuksen ja varjon fysiikka sekä pisteet.
 - `scripts/game.gd`: pelin kulku, kamera ja ryhmän muut hyppääjät.
 - `scripts/intro.gd`: alkukohtauksen ajoitus, kuvakulmat, istumapaikat ja käsimerkit.
-- `scripts/aircraft.gd`, `soldier.gd`, `parachute.gd`: kone, hyppääjät ja varjo. Liikkeet lasketaan koodissa.
+- `scripts/aircraft.gd`, `helicopter.gd`, `soldier.gd`, `parachute.gd`: koneet, hyppääjät ja varjo. Liikkeet lasketaan koodissa.
 - `tools/build_cabin.py`: ruuman istuimet, kuorma, putket ja muut varusteet. Skripti rakentaa mallin `models/cabin.glb` ja laskee siihen valot valmiiksi.
+- `tools/build_vehicles.py`: helikopteri ruumineen, pelastusvene ja partiolaiva. Ne on mallinnettu kokonaan tällä skriptillä.
 - `models/`: koneen ja hyppääjän 3D-mallit pelin muodossa. `tools/` sisältää skriptit, joilla ne on tehty alkuperäisistä Blender-tiedostoista.
 - `scripts/world.gd` ja `shaders/`: maasto, puut, talot, taivas ja tilavuuspilvet.
 - `scripts/texture_kit.gd` ja `mesh_kit.gd`: pintatekstuurit ja materiaalit, jotka luodaan käynnistyksessä.

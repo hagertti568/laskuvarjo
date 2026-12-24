@@ -3,7 +3,8 @@ class_name TerrainMath
 ## joten fysiikka ja kartta näkevät saman maan kuin näytönohjain.
 ## Jos muutat toista, muuta myös toinen.
 
-const DZ_HEIGHT := 14.0  ## Maalialueen korkeus merenpinnasta (m)
+static var dz := Vector3(14.0, 350.0, 1300.0)   ## Maalialue: pohjan korkeus, tasaisen alueen säde ja säde, jolla maasto on luonnollinen (m)
+static var mountain := 0.0         ## 1 = vuoristo
 static var seed_offset := Vector2.ZERO
 static var coast := Vector4.ZERO   ## Rannikko: suunta sisämaahan (x, z), maalialueen etäisyys rannasta (m), päällä 0/1
 
@@ -35,6 +36,21 @@ static func fbm(p: Vector2, octaves: int) -> float:
 	return sum
 
 
+## Maalialueen korkeus merenpinnasta (m). Merellä pinta on nollassa.
+static func dz_height() -> float:
+	return maxf(dz.x, 0.0)
+
+
+## Ottaa tehtävän maaston käyttöön.
+static func set_place(m: Dictionary) -> void:
+	seed_offset = m.seed
+	mountain = 1.0 if m.get("mountain", false) else 0.0
+	var clearing: Vector2 = m.get("clearing", Vector2(350.0, 1300.0))
+	dz = Vector3(m.get("ground", 14.0), clearing.x, clearing.y)
+	coast = Vector4.ZERO
+	if m.has("coast"): set_coast(m.coast.inland, m.coast.distance)
+
+
 ## Aavikkorannikko maalialueen vieressä. inland = suunta sisämaahan asteina.
 static func set_coast(inland: float, distance: float) -> void:
 	var d := JumpPhysics.heading_vec(inland)
@@ -51,11 +67,36 @@ static func _coast_height(p: Vector2) -> float:
 	return h - arm * 15.0 * smoothstep(-3500.0, -500.0, e) * (1.0 - smoothstep(2500.0, 7000.0, e))
 
 
+## Terävät harjanteet, joiden väliin jää syviä laaksoja.
+static func _mountain_height(p: Vector2) -> float:
+	var q := p / 7200.0 + seed_offset + (Vector2(vnoise(p / 4100.0), vnoise(p / 4100.0 + Vector2(30, 30))) - Vector2(0.5, 0.5)) * 0.35
+	var sum := 0.0
+	var amp := 0.5
+	var w := 1.0
+	for i in 7:
+		var n := 1.0 - absf(vnoise(q) * 2.0 - 1.0)
+		n *= n * w
+		sum += n * amp
+		w = clampf(n * 1.8, 0.0, 1.0)
+		q = Vector2(0.8 * q.x + 0.6 * q.y, -0.6 * q.x + 0.8 * q.y) * 2.03 + Vector2(17.1, 17.1)
+		amp *= 0.5
+	return sum * 3600.0 - 650.0
+
+
+## Maaston jyrkkyys (nousu metriä kohti).
+static func slope(x: float, z: float) -> float:
+	var e := 6.0
+	return Vector2(raw_height(x + e, z) - raw_height(x - e, z), raw_height(x, z + e) - raw_height(x, z - e)).length() / (2.0 * e)
+
+
 ## Korkeus ilman vedenpintaa: alle nollan oleva maa on järveä.
 static func raw_height(x: float, z: float) -> float:
 	var p := Vector2(x, z)
-	var h := _coast_height(p) if coast.w > 0.5 else (fbm(p / 5200.0 + seed_offset, 5) - 0.43) * 560.0
-	return lerpf(DZ_HEIGHT, h, smoothstep(350.0, 1300.0, p.length()))
+	var h: float
+	if mountain > 0.5: h = _mountain_height(p)
+	elif coast.w > 0.5: h = _coast_height(p)
+	else: h = (fbm(p / 5200.0 + seed_offset, 5) - 0.43) * 560.0
+	return lerpf(dz.x, h, smoothstep(dz.y, dz.z, p.length()))
 
 
 static func ground(x: float, z: float) -> float:
@@ -67,4 +108,9 @@ static func forest(x: float, z: float) -> float:
 	var p := Vector2(x, z)
 	var f := fbm(p / 1400.0 + Vector2(9.3, 9.3) + seed_offset, 3) - coast.w * 0.17
 	var edge := p.length() + (vnoise(p / 60.0) - 0.5) * 90.0
-	return smoothstep(0.40, 0.46, f) * smoothstep(230.0, 330.0, edge) * smoothstep(1.0, 4.0, raw_height(x, z))
+	return smoothstep(0.40, 0.46, f) * smoothstep(230.0, 330.0, edge) * _tree_line(raw_height(x, z))
+
+
+## Puut kasvavat rannan yläpuolella ja vuoristossa puurajan alapuolella.
+static func _tree_line(h: float) -> float:
+	return smoothstep(1.0, 4.0, h) * (1.0 - mountain * smoothstep(850.0, 1150.0, h))

@@ -42,6 +42,10 @@ var _site: Node3D
 var _dishes: Array[Node3D] = []
 var _strobes: Array[Node3D] = []
 var _time := 0.0
+var _boats: Array[Node3D] = []
+var _wakes: Array[MeshInstance3D] = []
+var _boat_speed := 0.0
+var _boat_target := Vector3.INF   ## Hyppääjä, jota ensimmäinen vene hakee
 
 
 func _ready() -> void:
@@ -57,9 +61,7 @@ func _ready() -> void:
 
 func setup(m: Dictionary, radars: Array) -> void:
 	var l := Missions.look(m)
-	TerrainMath.seed_offset = m.seed
-	TerrainMath.coast = Vector4.ZERO
-	if m.has("coast"): TerrainMath.set_coast(m.coast.inland, m.coast.distance)
+	TerrainMath.set_place(m)
 	var az := JumpPhysics.heading_vec(m.heading + 180.0 + l.sun_side)
 	var el := deg_to_rad(l.sun_height)
 	sun_dir = (az * cos(el) + Vector3.UP * sin(el)).normalized()
@@ -79,7 +81,7 @@ func setup(m: Dictionary, radars: Array) -> void:
 	var ground: Array[ShaderMaterial] = [_tree_mat, _birch_mat, _house_mat, _grass_mat]
 	for t in _terrain: ground.append(t.material_override)
 	for g in ground:
-		for k in [["seed_offset", m.seed], ["coast", TerrainMath.coast], ["snow", m.snow], ["night", l.night], ["sun_dir", sun_dir], ["cloud_alt", m.cloud_alt], ["cover", m.cover]]:
+		for k in [["seed_offset", m.seed], ["coast", TerrainMath.coast], ["dz", TerrainMath.dz], ["mountain", TerrainMath.mountain], ["snow", m.snow], ["night", l.night], ["sun_dir", sun_dir], ["cloud_alt", m.cloud_alt], ["cover", m.cover]]:
 			g.set_shader_parameter(k[0], k[1])
 	for k in [["bottom", m.cloud_alt - m.cloud_thick * 0.5], ["thickness", m.cloud_thick], ["cover", m.cover], ["sun_dir", sun_dir], ["sun_color", l.sun],
 			["lit", l.cloud_lit], ["shade", l.cloud_shade], ["horizon", l.horizon], ["glow", l.glow], ["fog", l.fog], ["mist", l.mist]]:
@@ -115,21 +117,132 @@ func follow(cam: Vector3, dt: float) -> void:
 		t.position = Vector3(c.x, 0, c.y)
 		t.material_override.set_shader_parameter("hole", hole)
 		t.material_override.set_shader_parameter("center", Vector2(cam.x, cam.z))
-		var h := cell * GRID * 0.5
+		var h := cell * (GRID * 0.5 - 0.5)      # tasot menevät hieman päällekkäin, ettei saumaan jää rakoa
 		hole = Vector4(c.x - h, c.y - h, c.x + h, c.y + h)
 	var here := Vector2(cam.x, cam.z)
 	for g in [[_trees, _tree_mat, 1600.0, 700.0], [_birches, _birch_mat, 1600.0, 700.0], [_houses, _house_mat, 4500.0, 2100.0], [_grass, _grass_mat, 45.0, 40.0]]:
 		g[0].visible = agl < g[2]
 		if g[0].visible:
 			g[1].set_shader_parameter("center", here)
-			g[0].custom_aabb = AABB(Vector3(cam.x - g[3], -10, cam.z - g[3]), Vector3(g[3] * 2.0, 500, g[3] * 2.0))
+			g[0].custom_aabb = AABB(Vector3(cam.x - g[3], -10, cam.z - g[3]), Vector3(g[3] * 2.0, 3500, g[3] * 2.0))
 	_grass.visible = _grass.visible and _quality > 0
 	_clouds.position = cam
 	if _storm: _step_storm(cam, dt)
+	_step_boats(dt)
 	for d in _dishes:
 		d.rotate_y(dt * 1.4)
 	for i in _strobes.size():
 		_strobes[i].visible = fmod(_time + i * 0.08, 1.2) < 0.18
+
+
+func clock() -> float:
+	return _time
+
+
+# --- Meri -------------------------------------------------------------------
+
+## Ensimmäinen vene lähtee hakemaan hyppääjää.
+func send_boat(to: Vector3) -> void:
+	if _boat_target != Vector3.INF or _boats.is_empty(): return
+	_boat_target = Vector3(to.x, 0, to.z)
+	var gap := _boats[0].position - _boat_target
+	gap.y = 0.0
+	# Kaukaa tuleva vene siirretään lähemmäs, jotta se ehtii perille
+	if gap.length() > 62.0: _boats[0].position = _boat_target + gap.normalized() * 62.0
+
+
+func _step_boats(dt: float) -> void:
+	for i in _boats.size():
+		var b := _boats[i]
+		var swell := _time * 1.1 + i * 2.0
+		b.position.y = -0.14 + 0.10 * sin(swell) + 0.05 * sin(swell * 2.3)
+		b.rotation.x = 0.030 * sin(swell * 1.2 + 1.0) + (0.07 * _boat_speed / 10.0 if i == 0 else 0.0)
+		b.rotation.z = 0.040 * sin(swell * 0.9)
+		_wakes[i].visible = i == 0 and _boat_speed > 0.8
+	if _boat_target == Vector3.INF or _boats.is_empty(): return
+	var boat := _boats[0]
+	var to := _boat_target - boat.position
+	to.y = 0.0
+	var want := clampf((to.length() - 3.6) * 0.9, 0.0, 10.0)
+	_boat_speed = move_toward(_boat_speed, want, dt * 6.0)
+	if to.length() > 0.5:
+		boat.position += to.normalized() * _boat_speed * dt
+		boat.rotation.y = lerp_angle(boat.rotation.y, atan2(-to.x, -to.z), 1.0 - exp(-dt * 2.5))
+	_wakes[0].scale = Vector3(1.0, 1.0, _boat_speed / 10.0 + 0.05)
+
+
+## Roiskahdus, kun hyppääjä osuu veteen.
+func splash(at: Vector3) -> void:
+	var p := CPUParticles3D.new()
+	p.position = Vector3(at.x, 0.05, at.z)
+	p.one_shot = true
+	p.explosiveness = 0.92
+	p.amount = 130
+	p.lifetime = 1.5
+	p.direction = Vector3.UP
+	p.spread = 38.0
+	p.initial_velocity_min = 2.0
+	p.initial_velocity_max = 7.0
+	p.gravity = Vector3(0, -9.8, 0)
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.55
+	p.scale_amount_min = 0.15
+	p.scale_amount_max = 0.55
+	var fade := Gradient.new()
+	fade.set_color(0, Color(0.92, 0.96, 1.0, 0.75))
+	fade.set_color(1, Color(0.85, 0.92, 0.98, 0.0))
+	p.color_ramp = fade
+	var q := QuadMesh.new()
+	var white := _puff_material(false)
+	white.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	q.material = white
+	p.mesh = q
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_site.add_child(p)
+	p.emitting = true
+
+
+## Poijurengas, lautta, kaksi venettä miehistöineen ja partiolaiva.
+func _build_sea_site(m: Dictionary, panel: Material) -> void:
+	var into_wind: float = m.wind.to + 180.0
+	var raft := _on_ground(_site, 0, 0, -into_wind)
+	for s in [-1.0, 1.0]:
+		MeshKit.box(raft, Vector3(1.4, 0.35, 9.0), panel, Vector3(0, 0.10, 0), Vector3(0, s * 45.0, 0))
+	var orange := MeshKit.mat(Color(0.95, 0.26, 0.04), 0.5)
+	for i in 8:
+		var a := TAU * i / 8.0
+		var b := _on_ground(_site, cos(a) * 42.0, sin(a) * 42.0)
+		MeshKit.sphere(b, 0.65, orange, Vector3(0, 0.15, 0))
+		MeshKit.cylinder(b, 0.05, 0.05, 1.1, MeshKit.mat(Color(0.1, 0.1, 0.1)), Vector3(0, 1.1, 0))
+		_strobes.append(MeshKit.sphere(b, 0.24, MeshKit.glow_mat(Color(0.75, 0.9, 1.0), 9.0), Vector3(0, 1.75, 0)))
+	var foam := StandardMaterial3D.new()
+	foam.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	foam.albedo_color = Color(0.86, 0.92, 0.95, 0.75)
+	foam.albedo_texture = _puff_texture()
+	foam.roughness = 0.9
+	for k in [[Vector2(17, -13), 200.0], [Vector2(-24, 19), 70.0]]:
+		var boat := _on_ground(_site, k[0].x, k[0].y, k[1])
+		var hull: Node3D = preload("res://models/boat.glb").instantiate()
+		boat.add_child(hull)
+		Helicopter.paint(hull)
+		var pilot := Soldier.new()
+		boat.add_child(pilot)
+		pilot.position = Vector3(0, 0.24 + Soldier.HIP, 1.0)
+		pilot.pose("stand", 1.0)
+		var wake := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(3.4, 16.0)
+		plane.center_offset = Vector3(0, 0.06, 8.5)
+		wake.mesh = plane
+		wake.material_override = foam
+		wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		boat.add_child(wake)
+		_boats.append(boat)
+		_wakes.append(wake)
+	var ship := _on_ground(_site, -210.0, 150.0, 35.0)
+	var body: Node3D = preload("res://models/ship.glb").instantiate()
+	ship.add_child(body)
+	Helicopter.paint(body)
 
 
 ## Ilmavirran viirut kameran ympärillä.
@@ -304,7 +417,7 @@ func _build_terrain() -> void:
 		m.set_shader_parameter("grunge", TextureKit.grunge())
 		var mi := MeshKit.add(self, mesh, m)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.custom_aabb = AABB(Vector3(-1, 0, -1) * cell * GRID * 0.5 + Vector3.DOWN * 10.0, Vector3(cell * GRID, 500, cell * GRID))
+		mi.custom_aabb = AABB(Vector3(-1, 0, -1) * cell * GRID * 0.5 + Vector3.DOWN * 10.0, Vector3(cell * GRID, 3500, cell * GRID))
 		_terrain.append(mi)
 
 
@@ -519,29 +632,37 @@ func _build_site(m: Dictionary, l: Dictionary, radars: Array) -> void:
 	add_child(_site)
 	_dishes.clear()
 	_strobes.clear()
-	var y := TerrainMath.DZ_HEIGHT
+	_boats.clear()
+	_wakes.clear()
+	_boat_target = Vector3.INF
+	_boat_speed = 0.0
+	var y := TerrainMath.dz_height()
+	var tight: bool = m.has("mountain")
 	var into_wind: float = m.wind.to + 180.0
 	# T-merkki: poikkipalkki on tuulen yläpuolella, joten varsi näyttää laskusuunnan.
 	var panel := MeshKit.mat(Color(1.0, 0.30, 0.04), 0.9)
 	panel.emission_enabled = true
 	panel.emission = Color(1.0, 0.28, 0.03)
 	panel.emission_energy_multiplier = 0.35 if l.night < 0.5 else 0.9
+	_build_smoke(m, y)
+	if m.get("sea", false):
+		_build_sea_site(m, panel)
+		return
 	var t := _on_ground(_site, 0, 0, -into_wind)
 	MeshKit.box(t, Vector3(2.2, 0.06, 14), panel, Vector3(0, 0.08, 0))
 	MeshKit.box(t, Vector3(12, 0.06, 2.2), panel, Vector3(0, 0.08, -8))
 	# Maalialueen merkkivalot
 	for i in 8:
 		var a := TAU * i / 8.0
-		var s := _on_ground(_site, cos(a) * 42.0, sin(a) * 42.0)
+		var s := _on_ground(_site, cos(a) * (36.0 if tight else 42.0), sin(a) * (36.0 if tight else 42.0))
 		MeshKit.cylinder(s, 0.05, 0.05, 0.6, MeshKit.mat(Color(0.1, 0.1, 0.1)), Vector3(0, 0.3, 0))
 		_strobes.append(MeshKit.sphere(s, 0.28, MeshKit.glow_mat(Color(0.75, 0.9, 1.0), 9.0), Vector3(0, 0.75, 0)))
-	_build_smoke(m, y)
 	# Tukikohta aukean laidalla
 	var green := MeshKit.mat(Color(0.14, 0.16, 0.09), 0.9)
 	var canvas_mat := MeshKit.camo_mat(1.1)
 	var black := MeshKit.mat(Color(0.03, 0.03, 0.03), 0.9)
 	var glass := MeshKit.mat(Color(0.03, 0.04, 0.05), 0.1, 0.5)
-	for i in 2:
+	for i in (0 if tight else 2):
 		var tr := _on_ground(_site, 78.0 + i * 13.0, -52.0 + i * 5.0, 25.0)
 		MeshKit.box(tr, Vector3(2.4, 0.35, 7.2), black, Vector3(0, 0.85, 0))
 		MeshKit.box(tr, Vector3(2.4, 1.7, 1.9), green, Vector3(0, 1.85, -2.6))
@@ -552,6 +673,7 @@ func _build_site(m: Dictionary, l: Dictionary, radars: Array) -> void:
 				MeshKit.cylinder(tr, 0.55, 0.55, 0.35, black, Vector3(s * 1.1, 0.55, w), Vector3(0, 0, 90))
 	for i in 3:
 		var tent := _on_ground(_site, 70.0 + i * 11.0, -84.0 + i * 3.0, 12.0)
+		if tight: tent.position = Vector3(16.0 + i * 10.0, y, -44.0 + i * 8.0)
 		var prism := PrismMesh.new()
 		prism.size = Vector3(6.0, 3.0, 8.5)
 		MeshKit.add(tent, prism, canvas_mat, Vector3(0, 1.5, 0))
@@ -590,6 +712,14 @@ func _build_smoke(m: Dictionary, y: float) -> void:
 	g.set_color(0, Color(1.0, 0.36, 0.08, 0.75))
 	g.set_color(1, Color(0.95, 0.55, 0.35, 0.0))
 	p.color_ramp = g
+	var q := QuadMesh.new()
+	q.material = _puff_material(true)
+	p.mesh = q
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_site.add_child(p)
+
+
+static func _puff_texture() -> GradientTexture2D:
 	var tex := GradientTexture2D.new()
 	tex.fill = GradientTexture2D.FILL_RADIAL
 	tex.fill_from = Vector2(0.5, 0.5)
@@ -597,18 +727,20 @@ func _build_smoke(m: Dictionary, y: float) -> void:
 	tex.gradient = Gradient.new()
 	tex.gradient.set_color(0, Color.WHITE)
 	tex.gradient.set_color(1, Color(1, 1, 1, 0))
+	return tex
+
+
+## Pehmeä hiukkanen. fade = häivytetään kameran lähellä.
+static func _puff_material(fade: bool) -> StandardMaterial3D:
 	var sm := StandardMaterial3D.new()
 	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	sm.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
-	sm.distance_fade_min_distance = 4.0
-	sm.distance_fade_max_distance = 22.0
+	if fade:
+		sm.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+		sm.distance_fade_min_distance = 4.0
+		sm.distance_fade_max_distance = 22.0
 	sm.billboard_keep_scale = true
 	sm.vertex_color_use_as_albedo = true
-	sm.albedo_texture = tex
+	sm.albedo_texture = _puff_texture()
 	sm.roughness = 1.0
-	var q := QuadMesh.new()
-	q.material = sm
-	p.mesh = q
-	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_site.add_child(p)
+	return sm

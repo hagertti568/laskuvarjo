@@ -28,7 +28,7 @@ static func find(list: Array, id: String) -> Dictionary:
 static func apply(source: Dictionary, weather: String, time := "") -> Dictionary:
 	var m := source.duplicate(true)
 	var t := find(TIMES, time)
-	if not t.is_empty(): m.light = "coast" if t.light == "day" and m.has("coast") else t.light
+	if not t.is_empty(): m.light = "coast" if t.light == "day" and (m.has("coast") or m.has("mountain")) else t.light
 	var w := find(LIST, weather)
 	if w.is_empty(): return m
 	m.weather = w.id
@@ -44,7 +44,8 @@ static func apply(source: Dictionary, weather: String, time := "") -> Dictionary
 	m.rain = w.get("rain", "")
 	m.storm = w.get("storm", false)
 	# Kone ei lennä pilven sisällä: matalalla hypätessä pilvet jäävät koneen yläpuolelle
-	if absf(m.alt - m.cloud_alt) < w.thick * 0.5 + 250.0: m.cloud_alt = m.alt + w.thick * 0.5 + 300.0
+	var height: float = m.alt + m.get("ground", 0.0)
+	if absf(height - m.cloud_alt) < w.thick * 0.5 + 250.0: m.cloud_alt = height + w.thick * 0.5 + 300.0
 	m.look = _look(Missions.LIGHTS[m.light], w)
 	return m
 

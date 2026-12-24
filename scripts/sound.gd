@@ -14,11 +14,15 @@ const RADIO := {
 	maali = "Kakkonen: Maali näkyvissä. Kääntykää vastatuuleen.", maassa_2 = "Kakkonen maassa. Kaikki kunnossa.", maassa_3 = "Kolmonen maassa.",
 	koossa = "Hyppymestari: Ryhmä koossa. Hyvä hyppy.", tutka = "Hyppymestari: Varoitus. Tutka havaitsi teidät.",
 	ukkonen = "Hyppymestari: Huomio. Ukkosrintama hyppyalueella.", lumisade = "Hyppymestari: Lumisadetta. Näkyvyys on heikko.",
+	vedessa_2 = "Kakkonen vedessä. Kaikki kunnossa.", vedessa_3 = "Kolmonen vedessä.",
+	veneet = "Kakkonen: Veneet näkyvissä. Kääntykää vastatuuleen.", vene = "Pelastusvene: Näemme teidät. Vene on tulossa.",
+	vuori = "Hyppymestari: Tiukka laskeutumispaikka. Varokaa rinteitä.",
 	sivutuuli = "Hyppymestari: Kova sivutuuli. Varokaa laskeutumista.",
 }
 
 ## Äänenvoimakkuudet 0..1: kaikki, kone ja tuuli, merkkiäänet ja tehosteet, radio, musiikki.
 var volumes := {all = 0.8, ambient = 0.8, effects = 0.8, radio = 0.8, music = 0.7}
+var rotor := false              ## Helikopterin ääni potkurikoneen sijaan
 var subtitle := ""              ## Käynnissä oleva radioviesti
 var _radio: AudioStreamPlayer
 var _queue: Array[String] = []
@@ -43,6 +47,7 @@ func _ready() -> void:
 		for id in volumes: volumes[id] = clampf(float(f.get_value("aani", id, volumes[id])), 0.0, 1.0)
 	for id in volumes: set_volume(id, volumes[id])
 	_loop("engine", _engine(2.0))
+	_loop("rotor", _rotor(2.0))
 	_loop("wind", _noise(3.0, 0.10, 0.02))
 	_loop("rustle", _noise(2.5, 0.35, 0.0, 7.0))
 	for k in [["air", "ambient"], ["rain", "ambient"], ["breath", "effects"], ["music", "music"]]: _file_loop(k[0], k[1])
@@ -62,6 +67,7 @@ func _ready() -> void:
 	_shot("tick", _tone(0.05, func(t: float) -> float: return sin(t * TAU * 900.0) * 0.3 * (1.0 - t / 0.05)))
 	_shot("open", _burst(1.1, 0.30, 3.0, 0.9))
 	_shot("thud", _burst(0.5, 0.05, 9.0, 1.6))
+	_shot("splash", _burst(1.3, 0.45, 3.2, 1.4))
 
 
 ## Asetusvalikon liukusäätimet. Säädin on neliöllinen, jolloin muutos kuulostaa tasaiselta.
@@ -87,7 +93,7 @@ func preview(on: bool) -> void:
 
 ## Voimakkuudet 0..1, tuulen sävel nousee nopeuden mukana.
 func set_levels(engine: float, wind: float, rustle: float, pitch := 1.0) -> void:
-	for p in [["engine", engine], ["wind", wind], ["rustle", rustle], ["air", wind * wind * 0.8]]:
+	for p in [["engine", 0.0 if rotor else engine], ["rotor", engine if rotor else 0.0], ["wind", wind], ["rustle", rustle], ["air", wind * wind * 0.8]]:
 		var a: AudioStreamPlayer = _loops[p[0]]
 		a.volume_db = lerpf(a.volume_db, linear_to_db(maxf(p[1], 0.0001)), 0.12)
 	_loops.wind.pitch_scale = clampf(pitch, 0.5, 2.0)
@@ -219,6 +225,18 @@ func _engine(sec: float) -> PackedFloat32Array:
 		for h in [[68.0, 0.42], [136.0, 0.24], [204.0, 0.13], [69.0, 0.30], [34.0, 0.18]]:
 			v += sin(t * TAU * h[0]) * h[1]
 		out[i] = out[i] * 0.45 + v * 0.45
+	return out
+
+
+## Helikopteri: roottorin läpsytys ja vaihteiston ulina.
+func _rotor(sec: float) -> PackedFloat32Array:
+	var out := _noise(sec, 0.10, 0.0)
+	for i in out.size():
+		var t := float(i) / RATE
+		var beat := fmod(t * 11.5, 1.0) / 11.5
+		var slap := exp(-beat * 38.0)
+		var thump := sin(TAU * 62.0 * beat) * exp(-beat * 26.0)
+		out[i] = out[i] * (0.18 + 0.75 * slap) + thump * 0.62 + sin(t * TAU * 610.0) * 0.022 + sin(t * TAU * 92.0) * 0.10
 	return out
 
 

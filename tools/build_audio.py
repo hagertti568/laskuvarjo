@@ -1,6 +1,6 @@
 """Tekee äänitiedostot kansioon sounds/: valikkomusiikki, radioliikenne, hengitys, ilmavirta, sade ja ukkonen.
 
-    python build_audio.py ../sounds
+    python build_audio.py ../sounds [viesti ...]
 
 Vaatii: numpy, ffmpeg sekä puhetta varten festival ja äänet festvox-suopuhe-mv ja festvox-suopuhe-lj.
 """
@@ -38,6 +38,11 @@ RADIO = {
     "tutka": (MASTER, "Varoitus. Tutka havaitsi teidät."),
     "ukkonen": (MASTER, "Huomio. Ukkosrintama hyppyalueella."),
     "lumisade": (MASTER, "Lumisadetta. Näkyvyys on heikko."),
+    "vedessa_2": (SECOND, "Kakkonen vedessä. Kaikki kunnossa."),
+    "vedessa_3": (THIRD, "Kolmonen vedessä."),
+    "veneet": (SECOND, "Veneet näkyvissä. Kääntykää vastatuuleen."),
+    "vene": (("suo_fi_lj_diphone", 0.93), "Näemme teidät. Vene on tulossa."),
+    "vuori": (MASTER, "Tiukka laskeutumispaikka. Varokaa rinteitä."),
     "sivutuuli": (MASTER, "Kova sivutuuli. Varokaa laskeutumista."),
 }
 
@@ -212,8 +217,12 @@ def music():
     return np.tanh(mix / np.abs(mix).max() * 1.5) * 0.85
 
 
+if len(sys.argv) > 2:      # vain nimetyt radioviestit
+    RADIO = {k: RADIO[k] for k in sys.argv[2:]}
 for name, (voice, text) in RADIO.items():
     save("radio_" + name, radio(voice, text), 2)
+if len(sys.argv) > 2:
+    sys.exit()
 save("breath", breath(), 3)
 save("air", air(), 3)
 save("rain", rain(), 3)

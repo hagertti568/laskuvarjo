@@ -3,7 +3,6 @@ extends Node3D
 
 enum State { MENU, CABIN, AIR, LANDED, DEBRIEF }
 
-const PLANE_SPEED := 90.0
 const RAMP_TIME := Intro.RAMP_TIME
 const GREEN_TIME := Intro.GREEN_TIME
 const GREEN_LENGTH := 25.0
@@ -39,7 +38,8 @@ var last_score := {}
 var best := {}
 var save_path := "user://tulokset.cfg"
 
-var aircraft: Aircraft
+var aircraft: Aircraft          # käytössä oleva kone
+var _planes: Array[Aircraft] = []  # kuljetuskone ja helikopteri
 var player: Soldier
 var chute: Parachute
 var sound: Node
@@ -88,8 +88,9 @@ func _ready() -> void:
 	hud.game = self
 	sound = preload("res://scripts/sound.gd").new()
 	add_child(sound)
-	aircraft = Aircraft.new()
-	add_child(aircraft)
+	_planes = [Aircraft.new(), Helicopter.new()]
+	for p in _planes: add_child(p)
+	aircraft = _planes[0]
 	player = Soldier.new()
 	add_child(player)
 	chute = Parachute.new()
@@ -197,6 +198,7 @@ func open_menu() -> void:
 	aircraft.visible = true
 	aircraft.ramp_open = 1.0
 	_prepare(mission_index)
+	aircraft.ramp_open = 1.0
 	sound.clear_radio()
 	if mission_index == FreeJump.INDEX: menu.show_free(free_options)
 	else: menu.show_main(best, mission_weather)
@@ -210,6 +212,10 @@ func _preview(i: int) -> void:
 func _prepare(i: int) -> void:
 	mission_index = i
 	mission = FreeJump.mission(free_options) if i == FreeJump.INDEX else Weather.apply(Missions.LIST[i], mission_weather)
+	aircraft = _planes[1 if mission.get("craft", "") == "helikopteri" else 0]
+	for p in _planes: p.visible = p == aircraft
+	if state == State.MENU: aircraft.ramp_open = 1.0
+	sound.rotor = aircraft is Helicopter
 	radars.clear()
 	var d := JumpPhysics.heading_vec(mission.heading)
 	for r in mission.radars:
@@ -217,16 +223,16 @@ func _prepare(i: int) -> void:
 	world.setup(mission, radars)
 	var l := Missions.look(mission)
 	aircraft.set_lamps(l.lamp, l.lamp_energy, l.horizon, maxf(0.6, l.ambient_energy * 2.2))
-	_plane_pos = exit_point() - d * PLANE_SPEED * (GREEN_TIME + 4.0)
+	_plane_pos = exit_point() - d * aircraft.speed * (GREEN_TIME + 4.0)
 	_place_plane()
 
 
 ## Laskettu irrotuspiste: tästä vapaapudotus vie lähelle maalia.
 func exit_point() -> Vector3:
-	var alt: float = mission.alt + TerrainMath.DZ_HEIGHT
+	var alt: float = mission.alt + TerrainMath.dz_height()
 	if mission.distance > 0.0:
 		return -JumpPhysics.heading_vec(mission.heading) * mission.distance + Vector3.UP * alt
-	var drift := JumpPhysics.fall_drift(alt, mission.open_call, mission.heading, PLANE_SPEED, mission.wind)
+	var drift := JumpPhysics.fall_drift(alt, mission.open_call, mission.heading, aircraft.speed, mission.wind)
 	var side := JumpPhysics.wind_at(mission.wind, 500.0).normalized() * 420.0
 	return Vector3(-drift.x, alt, -drift.z) - side
 
@@ -337,7 +343,7 @@ func hint() -> String:
 	if j.mode == JumpPhysics.Mode.FALL:
 		if _exit_view > 0.0:
 			return ""
-		if j.pos.y - TerrainMath.DZ_HEIGHT < mission.open_window[1] or (mission.distance > 0.0 and _air_time > 3.0):
+		if j.pos.y - TerrainMath.dz_height() < mission.open_window[1] or (mission.distance > 0.0 and _air_time > 3.0):
 			return "Välilyönti: avaa varjo"
 		return "F + W tai S: voltti   F + A tai D: rollaus   1–4: asento   WASD: ohjaa   T: nopeuta aikaa"
 	if j.inflate < 1.0:
@@ -509,7 +515,7 @@ func _process(dt: float) -> void:
 		advance(dt, c)
 	elif state == State.MENU:
 		_hover += dt
-		_plane_pos += JumpPhysics.heading_vec(mission.heading) * PLANE_SPEED * dt
+		_plane_pos += JumpPhysics.heading_vec(mission.heading) * aircraft.speed * dt
 		_place_plane()
 	_update_view(dt)
 
@@ -534,7 +540,7 @@ func effective_warp() -> int:
 		return 1
 	if jumper.mode == JumpPhysics.Mode.FALL:
 		if JumpPhysics.spinning(jumper): return 1
-		var margin: float = jumper.pos.y - TerrainMath.DZ_HEIGHT - mission.open_call
+		var margin: float = jumper.pos.y - TerrainMath.dz_height() - mission.open_call
 		if warp > 1 and margin < 500.0 and margin > 0.0: warp = 1
 		return mini(warp, 4)
 	if warp > 1 and agl < 350.0: warp = 1
@@ -542,14 +548,16 @@ func effective_warp() -> int:
 
 
 func _step(dt: float, c: JumpPhysics.Controls) -> void:
-	_plane_pos += JumpPhysics.heading_vec(mission.heading) * PLANE_SPEED * dt
+	_plane_pos += JumpPhysics.heading_vec(mission.heading) * aircraft.speed * dt
 	_place_plane()
 	match state:
 		State.CABIN: _step_cabin(dt, c)
 		State.AIR: _step_air(dt, c)
 		State.LANDED:
 			_landed_time += dt
-			if _landed_time > 3.5: _debrief()
+			var floating: bool = _at_sea() and last_result.surface == "vesi" and not last_result.dead
+			if floating: world.send_boat(jumper.pos)
+			if _landed_time > (9.0 if floating else 3.5): _debrief()
 	_step_team(dt)
 	_step_oxygen(dt)
 
@@ -568,6 +576,7 @@ func _step_cabin(dt: float, c: JumpPhysics.Controls) -> void:
 		say("Minuutti hyppyyn", Color(0.93, 0.9, 0.8), 2.6)
 		_radio("minuutti")
 		if needs_oxygen(): _radio("naamarit")
+		elif TerrainMath.mountain > 0.5: _radio("vuori")
 		elif mission.get("weather", "") in ["ukkonen", "lumisade"]: _radio(mission.weather)
 	if passed.call(RAMP_TIME - 0.3):
 		say("Ramppi aukeaa. Kaikki valmiina?", Color(0.93, 0.9, 0.8), 2.6)
@@ -614,16 +623,16 @@ func _step_cabin(dt: float, c: JumpPhysics.Controls) -> void:
 		_face = lerp_angle(_face, atan2(-move.x, move.z), 1.0 - exp(-dt * 9.0))
 	if first_person and not _auto_run: _face = a
 	var limit_x := 0.78 if _local.z < Aircraft.RAMP_Z else 1.05
-	if _local.z < Aircraft.CARGO_END:
+	if _local.z < aircraft.cargo_end:
 		# Kuorman väliin mahtuu vain keskeltä: leveämmältä kävellessä kuorma pysäyttää.
-		if absf(_local.x) > Aircraft.CARGO_AISLE + 0.12: _local.z = Aircraft.CARGO_END
-		else: limit_x = Aircraft.CARGO_AISLE
+		if absf(_local.x) > aircraft.cargo_aisle + 0.12: _local.z = aircraft.cargo_end
+		else: limit_x = aircraft.cargo_aisle
 	_local.x = clampf(_local.x, -limit_x, limit_x)
-	var end := Aircraft.EXIT_Z + 0.4
+	var end := aircraft.exit_z() + 0.4
 	if aircraft.ramp_open < 1.0: end = Aircraft.RAMP_Z - 0.6
-	elif signal_state != 2: end = Aircraft.EXIT_Z - 0.7
-	_local.z = clampf(_local.z, Aircraft.FLOOR_FRONT + 0.8, end)
-	if _local.z > Aircraft.EXIT_Z + 0.2:
+	elif signal_state != 2: end = aircraft.exit_z() - 0.7
+	_local.z = clampf(_local.z, aircraft.floor_front + 0.8, end)
+	if _local.z > aircraft.exit_z() + 0.2:
 		_exit_plane()
 
 
@@ -632,7 +641,7 @@ func _exit_plane() -> void:
 	var p := aircraft.transform * (_local + Vector3.UP * Soldier.HIP)
 	# Juoksuvauhti vie taaksepäin koneeseen nähden, ja ponnistus nostaa hyppääjän kaareen.
 	var pace := inverse_lerp(WALK_SPEED, RUN_SPEED, _run_speed)
-	var v := JumpPhysics.heading_vec(mission.heading) * (PLANE_SPEED - _run_speed) + Vector3.UP * lerpf(0.6, 2.8, pace)
+	var v := JumpPhysics.heading_vec(mission.heading) * (aircraft.speed - _run_speed) + Vector3.UP * lerpf(0.6, 2.8, pace)
 	jumper = JumpPhysics.Jumper.new(p, v, mission.heading)
 	_leap = pace
 	_air_time = 0.0
@@ -668,7 +677,7 @@ func _step_air(dt: float, c: JumpPhysics.Controls) -> void:
 	var p := jumper.pos
 	var ground := TerrainMath.ground(p.x, p.z)
 	agl = p.y - Soldier.HIP - ground
-	var dz_alt := p.y - TerrainMath.DZ_HEIGHT
+	var dz_alt := p.y - TerrainMath.dz_height()
 	if jumper.mode == JumpPhysics.Mode.FALL:
 		if not _call_done and dz_alt < mission.open_call and mission.distance == 0.0 or (mission.distance > 0.0 and not _call_done and _air_time > 3.5):
 			_call_done = true
@@ -679,12 +688,26 @@ func _step_air(dt: float, c: JumpPhysics.Controls) -> void:
 			_open(true)
 	elif jumper.mode == JumpPhysics.Mode.CANOPY and not _goal_called and agl < 450.0:
 		_goal_called = true
-		_radio("sivutuuli" if mission.wind.low > 7.0 else "maali")
+		_radio("sivutuuli" if mission.wind.low > 7.0 else ("veneet" if _at_sea() else "maali"))
 	_step_radar(dt, dz_alt)
 	if agl < 9.0 and jumper.mode == JumpPhysics.Mode.CANOPY and TerrainMath.forest(p.x, p.z) > 0.6:
 		_land("puu")
 	elif agl <= 0.0:
-		_land("vesi" if TerrainMath.raw_height(p.x, p.z) < 0.0 and (mission.snow < 0.5 or mission.has("coast")) else "maa")
+		_land(_surface_at(p))
+
+
+func _is_water(p: Vector3) -> bool:
+	return TerrainMath.raw_height(p.x, p.z) < 0.0 and (mission.snow < 0.5 or mission.has("coast"))
+
+
+func _surface_at(p: Vector3) -> String:
+	if _is_water(p): return "vesi"
+	return "rinne" if TerrainMath.mountain > 0.5 and TerrainMath.slope(p.x, p.z) > 0.62 else "maa"
+
+
+## Merihypyssä maali on vedessä ja vene hakee hyppääjän.
+func _at_sea() -> bool:
+	return mission.get("sea", false)
 
 
 func _step_radar(dt: float, dz_alt: float) -> void:
@@ -719,25 +742,33 @@ func _land(surface: String) -> void:
 	warp = 1
 	var j := jumper
 	var sink := -j.vel.y
-	var dead := sink > (16.0 if surface == "maa" else 22.0)
+	var dead := sink > (22.0 if surface in ["puu", "vesi"] else 16.0)
 	last_result = {
 		dist = Vector2(j.pos.x, j.pos.z).length(), sink = sink, hspeed = Vector2(j.vel.x, j.vel.z).length(),
-		surface = surface, reserve = j.reserve, detected = detected, dead = dead,
-		open_agl = maxf(0.0, j.open_alt - TerrainMath.DZ_HEIGHT), window = mission.open_window,
+		surface = surface, goal = "vesi" if _at_sea() else "maa", reserve = j.reserve, detected = detected, dead = dead,
+		open_agl = maxf(0.0, j.open_alt - TerrainMath.dz_height()), window = mission.open_window,
 	}
 	last_score = {} if mission.get("free", false) else JumpPhysics.score(last_result)
 	if surface != "puu": j.pos.y = TerrainMath.ground(j.pos.x, j.pos.z) + Soldier.HIP
 	j.mode = JumpPhysics.Mode.DOWN
-	sound.play("thud")
+	sound.play("splash" if surface == "vesi" else "thud")
+	if surface == "vesi":
+		world.splash(j.pos)
+		if _at_sea() and not dead: _radio("vene")
 	if not dead and surface == "maa": _radio("koossa")
-	if dead: _landing_text = ["HYPPY EPÄONNISTUI" if mission.get("free", false) else "TEHTÄVÄ EPÄONNISTUI", "Osuit maahan liian kovaa."]
+	if dead: _landing_text = ["HYPPY EPÄONNISTUI" if mission.get("free", false) else "TEHTÄVÄ EPÄONNISTUI", "Osuit veteen liian kovaa." if surface == "vesi" else "Osuit maahan liian kovaa."]
 	elif surface == "puu": _landing_text = ["PUUHUN", "Jäit roikkumaan metsään. Etsi laskeutumiseen aukea."]
-	elif surface == "vesi": _landing_text = ["JÄRVEEN", "Laskeuduit veteen. Pelastusliivi kantoi rantaan."]
+	elif surface == "rinne": _landing_text = ["JYRKÄNTEELLE", "Osuit rinteeseen. Tähtää vuoren tasanteelle."]
+	elif surface == "vesi" and _at_sea():
+		if last_result.dist < 40.0: _landing_text = ["VENEIDEN VIEREEN", "Pelastusvene poimii sinut heti."]
+		elif last_result.dist < 300.0: _landing_text = ["LÄHELLE VENEITÄ", "Pelastusvene hakee sinut nopeasti."]
+		else: _landing_text = ["KAUAS VENEISTÄ", "Pelastusveneellä kestää hetki löytää sinut."]
+	elif surface == "vesi": _landing_text = ["MEREEN" if mission.has("coast") else "JÄRVEEN", "Laskeuduit veteen. Pelastusliivi kantoi rantaan."]
 	elif sink > 6.5: _landing_text = ["KOVA LASKU", "Aloita loppuveto noin neljä metriä ennen maata."]
 	elif last_result.dist < 25.0: _landing_text = ["SUORAAN MAALIIN", "Ryhmä kokoontuu maalimerkille."]
 	elif last_result.dist < 250.0: _landing_text = ["MAALIALUEELLA", "Hyvä hyppy. Ryhmä on koossa."]
 	else: _landing_text = ["OHI MAALISTA", "Edessä on vielä marssi maalialueelle."]
-	say("Maassa" if not dead else "", Color(0.93, 0.9, 0.8), 2.0)
+	say(("Vedessä" if surface == "vesi" else "Maassa") if not dead else "", Color(0.93, 0.9, 0.8), 2.0)
 
 
 func _debrief() -> void:
@@ -805,9 +836,9 @@ func _step_team_cabin(t: Dictionary, dt: float) -> void:
 	t.local.x = Intro.TEAM_SEATS[t.slot].aisle
 	t.local.z += speed * dt
 	body.walk_speed = speed
-	if t.local.z > Aircraft.EXIT_Z + 0.2 and aircraft.ramp_open >= 1.0:
+	if t.local.z > aircraft.exit_z() + 0.2 and aircraft.ramp_open >= 1.0:
 		if t.slot < 2: _radio("ulkona_%d" % (t.slot + 2))
-		t.jumper = JumpPhysics.Jumper.new(aircraft.transform * (t.local + Vector3.UP * Soldier.HIP), JumpPhysics.heading_vec(mission.heading) * PLANE_SPEED, mission.heading)
+		t.jumper = JumpPhysics.Jumper.new(aircraft.transform * (t.local + Vector3.UP * Soldier.HIP), JumpPhysics.heading_vec(mission.heading) * aircraft.speed, mission.heading)
 
 
 func _slot_pos(i: int, canopy: bool) -> Vector3:
@@ -841,7 +872,7 @@ func _step_team_air(t: Dictionary, dt: float) -> void:
 		j.pos.y = TerrainMath.ground(j.pos.x, j.pos.z) + Soldier.HIP
 		j.mode = JumpPhysics.Mode.DOWN
 		t.landed = true
-		if t.slot < 2 and state == State.AIR: _radio("maassa_%d" % (t.slot + 2))
+		if t.slot < 2 and state == State.AIR: _radio(("vedessa_%d" if _at_sea() else "maassa_%d") % (t.slot + 2))
 
 
 func _open_age() -> float:
@@ -885,7 +916,7 @@ func _update_view(dt: float) -> void:
 			(0.75 if first_person else 0.45) if breathing else 0.0,
 			world.precip_level(cam.position.y) * (0.6 if out else 0.0), 1.0 + hypoxia * 0.35 + (0.12 if fall else 0.0))
 	if hud.game and jumper:
-		reach = JumpPhysics.glide_reach(jumper.pos, mission.wind, TerrainMath.DZ_HEIGHT)
+		reach = JumpPhysics.glide_reach(jumper.pos, mission.wind, TerrainMath.dz_height())
 
 
 func _view_menu() -> void:
@@ -956,8 +987,8 @@ func _view_cabin(dt: float) -> void:
 	var side := Vector3(-cos(a), 0, -sin(a))
 	var c := _local + Vector3(0, 1.72, 0) - ahead * 2.7 + side * 0.55
 	c.x = clampf(c.x, -1.15, 1.15)
-	c.y = clampf(c.y, 0.4, 2.45)
-	c.z = clampf(c.z, Aircraft.FLOOR_FRONT + 0.4, 9.0)
+	c.y = clampf(c.y, 0.4, aircraft.head_room)
+	c.z = clampf(c.z, aircraft.floor_front + 0.4, aircraft.exit_z() - 0.2)
 	if first_person: c = aircraft.transform.affine_inverse() * player.eye_position()
 	# Koneen tärinä
 	var t := _cabin_time
@@ -1071,6 +1102,16 @@ func _pose_jumper(body: Soldier, wing: Parachute, j: JumpPhysics.Jumper, dt: flo
 		body.show_toggles(false)
 		if in_tree:
 			body.pose("canopy", k)
+		elif _is_water(j.pos):
+			# Kelluu pystyssä kädet levällään: vain hartiat ja pää näkyvät
+			var low := smoothstep(1.0, 0.7, t)
+			body.pose("fall", k)
+			body.basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -0.12 + 0.06 * sin(world.clock() * 1.4))
+			body.position = j.pos + Vector3.UP * (-Soldier.HIP - 0.38 * low + 0.05 * sin(world.clock() * 1.9 + j.pos.x))
+			wing.visible = t > 0.02
+			wing.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, (1.0 - t) * 1.45), j.pos + Vector3.UP * (0.45 * t - Soldier.HIP))
+			wing.set_shape(t, 1.0, 1.0)
+			return
 		elif t > 0.5:
 			body.pose("land", k)
 		else:

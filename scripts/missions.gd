@@ -1,6 +1,8 @@
 class_name Missions
 ## Tehtävät ja valaistus. Lisää uusi tehtävä kopioimalla yksi lohko listaan.
 ## coast = aavikkorannikko: suunta sisämaahan ja maalialueen etäisyys rannasta.
+## sea = maali on meressä, mountain = vuoristo, ground = maalialueen korkeus merenpinnasta, clearing = tasanteen säde ja reunan loppu.
+## craft = "helikopteri" vaihtaa koneen.
 ## Korkeudet ja etäisyydet metreinä, tuuli m/s, suunnat asteina.
 
 const LIST: Array[Dictionary] = [
@@ -27,6 +29,29 @@ const LIST: Array[Dictionary] = [
 		light = "dawn", snow = 1.0, cloud_alt = 2500.0, cover = 0.58, cloud_thick = 700.0,
 		radars = [{along = 11200.0, side = 500.0, r = 2100.0}, {along = 5200.0, side = -900.0, r = 1900.0}],
 		radar_floor = 0.0,
+	},
+	{
+		id = "meri", type = "Vesihyppy", name = "Veneiden luo",
+		brief = "Päivähyppy 3 000 metristä avomerelle. Laskeudu poijujen keskelle, niin pelastusvene noutaa sinut.",
+		alt = 3000.0, heading = 325.0, distance = 0.0, open_window = [800.0, 1600.0], open_call = 1300.0,
+		wind = {low = 4.0, high = 13.0, to = 20.0, veer = 20.0}, seed = Vector2(12.6, 3.3),
+		coast = {inland = 80.0, distance = -2600.0}, ground = -25.0, sea = true,
+		light = "coast", snow = 0.0, cloud_alt = 1900.0, cover = 0.24, cloud_thick = 420.0, radars = [], radar_floor = 0.0,
+	},
+	{
+		id = "kopteri", type = "Helikopteri", name = "Iltahyppy",
+		brief = "Hyppy helikopterin rampilta 3 500 metristä auringonlaskussa. Vauhti on pieni, joten putoat melkein suoraan alas.",
+		alt = 3500.0, heading = 250.0, distance = 0.0, open_window = [800.0, 1600.0], open_call = 1300.0, craft = "helikopteri",
+		wind = {low = 3.0, high = 11.0, to = 200.0, veer = 25.0}, seed = Vector2(7.7, 22.4),
+		light = "sunset", snow = 0.0, cloud_alt = 2100.0, cover = 0.30, cloud_thick = 450.0, radars = [], radar_floor = 0.0,
+	},
+	{
+		id = "vuori", type = "Vuoristo", name = "Kapea tasanne",
+		brief = "Maali on pieni tasanne 1 700 metrin korkeudella jyrkkien rinteiden välissä. Pidä varjo tasanteen yllä.",
+		alt = 4000.0, heading = 140.0, distance = 0.0, open_window = [800.0, 1700.0], open_call = 1400.0,
+		wind = {low = 2.5, high = 13.0, to = 100.0, veer = 25.0}, seed = Vector2(0.5, 37.0),
+		mountain = true, ground = 1727.0, clearing = Vector2(60.0, 180.0),
+		light = "coast", snow = 0.0, cloud_alt = 3700.0, cover = 0.20, cloud_thick = 420.0, radars = [], radar_floor = 0.0,
 	},
 ]
 
