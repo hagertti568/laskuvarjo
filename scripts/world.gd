@@ -13,13 +13,18 @@ var _sky_mat: ShaderMaterial
 var _terrain: Array[MeshInstance3D] = []
 var _trees: MultiMeshInstance3D
 var _tree_mat: ShaderMaterial
-var _clouds: MultiMeshInstance3D
+var _birches: MultiMeshInstance3D
+var _birch_mat: ShaderMaterial
+var _houses: MultiMeshInstance3D
+var _house_mat: ShaderMaterial
+var _grass: MultiMeshInstance3D
+var _grass_mat: ShaderMaterial
+var _clouds: MeshInstance3D
 var _cloud_mat: ShaderMaterial
-var _deck: MeshInstance3D
-var _deck_mat: ShaderMaterial
+var _tree_range := 500.0
+var _quality := 1
 var _streaks: MeshInstance3D
 var _streak_mat: ShaderMaterial
-var _cloud_alt := 2500.0
 var _site: Node3D
 var _dishes: Array[Node3D] = []
 var _strobes: Array[Node3D] = []
@@ -30,6 +35,8 @@ func _ready() -> void:
 	_build_environment()
 	_build_terrain()
 	_build_trees()
+	_build_houses()
+	_build_grass()
 	_build_clouds()
 	_build_streaks()
 
@@ -52,19 +59,14 @@ func setup(m: Dictionary, radars: Array) -> void:
 	env.fog_density = l.fog
 	env.tonemap_exposure = l.exposure
 	base_exposure = l.exposure
-	for t in _terrain:
-		for k in [["seed_offset", m.seed], ["snow", m.snow], ["night", l.night]]:
-			t.material_override.set_shader_parameter(k[0], k[1])
-	_tree_mat.set_shader_parameter("seed_offset", m.seed)
-	_tree_mat.set_shader_parameter("snow", m.snow)
-	_cloud_alt = m.cloud_alt
-	for c in [_cloud_mat, _deck_mat]:
-		c.set_shader_parameter("lit", l.cloud_lit)
-		c.set_shader_parameter("shade", l.cloud_shade)
-	_cloud_mat.set_shader_parameter("altitude", m.cloud_alt)
-	_deck_mat.set_shader_parameter("cover", m.cover)
-	_deck_mat.set_shader_parameter("sun_dir", sun_dir)
-	_clouds.multimesh.visible_instance_count = int(700 * m.cover)
+	var ground: Array[ShaderMaterial] = [_tree_mat, _birch_mat, _house_mat, _grass_mat]
+	for t in _terrain: ground.append(t.material_override)
+	for g in ground:
+		for k in [["seed_offset", m.seed], ["snow", m.snow], ["night", l.night], ["sun_dir", sun_dir], ["cloud_alt", m.cloud_alt], ["cover", m.cover]]:
+			g.set_shader_parameter(k[0], k[1])
+	for k in [["bottom", m.cloud_alt - m.cloud_thick * 0.5], ["thickness", m.cloud_thick], ["cover", m.cover], ["sun_dir", sun_dir], ["sun_color", l.sun],
+			["lit", l.cloud_lit], ["shade", l.cloud_shade], ["horizon", l.horizon], ["glow", l.glow], ["fog", l.fog], ["mist", l.mist]]:
+		_cloud_mat.set_shader_parameter(k[0], k[1])
 	_build_site(m, l, radars)
 
 
@@ -85,16 +87,17 @@ func follow(cam: Vector3, dt: float) -> void:
 		var c := Vector2(roundf(cam.x / snap), roundf(cam.z / snap)) * snap
 		t.position = Vector3(c.x, 0, c.y)
 		t.material_override.set_shader_parameter("hole", hole)
+		t.material_override.set_shader_parameter("center", Vector2(cam.x, cam.z))
 		var h := cell * GRID * 0.5
 		hole = Vector4(c.x - h, c.y - h, c.x + h, c.y + h)
-	_trees.visible = agl < 1500.0
-	_trees.position = Vector3.ZERO
-	_tree_mat.set_shader_parameter("center", Vector2(cam.x, cam.z))
-	_trees.custom_aabb = AABB(Vector3(cam.x - 600, -10, cam.z - 600), Vector3(1200, 500, 1200))
-	_cloud_mat.set_shader_parameter("center", Vector2(cam.x, cam.z))
-	_clouds.custom_aabb = AABB(Vector3(cam.x - 14000, _cloud_alt - 1500, cam.z - 14000), Vector3(28000, 3000, 28000))
-	_deck.position = Vector3(cam.x, _cloud_alt - 60.0, cam.z)
-	_deck_mat.set_shader_parameter("fade", smoothstep(40.0, 700.0, absf(cam.y - _cloud_alt)))
+	var here := Vector2(cam.x, cam.z)
+	for g in [[_trees, _tree_mat, 1600.0, 700.0], [_birches, _birch_mat, 1600.0, 700.0], [_houses, _house_mat, 4500.0, 2100.0], [_grass, _grass_mat, 45.0, 40.0]]:
+		g[0].visible = agl < g[2]
+		if g[0].visible:
+			g[1].set_shader_parameter("center", here)
+			g[0].custom_aabb = AABB(Vector3(cam.x - g[3], -10, cam.z - g[3]), Vector3(g[3] * 2.0, 500, g[3] * 2.0))
+	_grass.visible = _grass.visible and _quality > 0
+	_clouds.position = cam
 	for d in _dishes:
 		d.rotate_y(dt * 1.4)
 	for i in _strobes.size():
@@ -113,6 +116,7 @@ func set_streaks(cam: Vector3, velocity: Vector3, strength: float) -> void:
 func _build_environment() -> void:
 	_sky_mat = ShaderMaterial.new()
 	_sky_mat.shader = preload("res://shaders/sky.gdshader")
+	_sky_mat.set_shader_parameter("low_tex", TextureKit.clouds_low())
 	var sky := Sky.new()
 	sky.sky_material = _sky_mat
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
@@ -131,6 +135,17 @@ func _build_environment() -> void:
 	env.glow_intensity = 0.55
 	env.glow_bloom = 0.04
 	env.glow_hdr_threshold = 1.0
+	# Murretut sävyt ja hieman jyrkempi kontrasti
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 0.86
+	env.adjustment_contrast = 1.07
+	env.ssao_radius = 0.6
+	env.ssao_intensity = 2.2
+	env.volumetric_fog_density = 0.0
+	env.volumetric_fog_length = 26.0
+	env.volumetric_fog_anisotropy = 0.65
+	env.volumetric_fog_ambient_inject = 0.0
+	env.volumetric_fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -152,48 +167,177 @@ func _build_terrain() -> void:
 		m.shader = preload("res://shaders/terrain.gdshader")
 		m.set_shader_parameter("cell", cell)
 		m.set_shader_parameter("half_size", cell * GRID * 0.5)
+		m.set_shader_parameter("low_tex", TextureKit.clouds_low())
+		m.set_shader_parameter("puff_tex", TextureKit.clouds_puff())
+		m.set_shader_parameter("grunge", TextureKit.grunge())
 		var mi := MeshKit.add(self, mesh, m)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.custom_aabb = AABB(Vector3(-1, 0, -1) * cell * GRID * 0.5 + Vector3.DOWN * 10.0, Vector3(cell * GRID, 500, cell * GRID))
 		_terrain.append(mi)
 
 
+## Kuva-asetus: 0 = kevyt, 1 = normaali, 2 = hieno.
+func set_quality(q: int) -> void:
+	_quality = q
+	_cloud_mat.set_shader_parameter("steps", [12, 26, 44][q])
+	env.ssao_enabled = q > 0
+	env.glow_enabled = q > 0
+	var side: int = [90, 150, 210][q]
+	_tree_range = side * 7.0 * 0.5 * 0.92
+	for t in [[_trees, _tree_mat], [_birches, _birch_mat]]:
+		t[0].multimesh.visible_instance_count = side * side
+		t[1].set_shader_parameter("side", side)
+		t[0].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if q == 2 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for t in _terrain: t.material_override.set_shader_parameter("tree_range", _tree_range)
+	_sun.directional_shadow_max_distance = [70.0, 130.0, 260.0][q]
+	var vp := get_viewport()
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q]
+	vp.scaling_3d_scale = [0.70, 1.0, 1.0][q]
+
+
+## Valonsäteet lasketaan vain matkustamossa.
+func set_light_shafts(on: bool) -> void:
+	env.volumetric_fog_enabled = on and _quality > 0
+
+
 func _build_trees() -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for c in [[0.0, 2.6, 0.22, 0.16], [1.5, 6.8, 2.5, 0.4], [4.6, 10.0, 1.9, 0.25], [7.8, 13.0, 1.25, 0.0]]:
-		for i in 7:
-			var a := TAU * i / 7.0
-			var b := TAU * (i + 1) / 7.0
-			var pa := Vector3(cos(a), 0, sin(a))
-			var pb := Vector3(cos(b), 0, sin(b))
-			var y0: Vector3 = Vector3.UP * c[0]
-			var y1: Vector3 = Vector3.UP * c[1]
-			var na := (pa + Vector3.UP * 0.35).normalized()
-			var nb := (pb + Vector3.UP * 0.35).normalized()
-			MeshKit.tri(st, [y0 + pa * c[2], y0 + pb * c[2], y1 + pb * c[3]], [na, nb, nb], pa + pb)
-			if c[3] > 0.0:
-				MeshKit.tri(st, [y0 + pa * c[2], y1 + pb * c[3], y1 + pa * c[3]], [na, nb, na], pa + pb)
 	_tree_mat = ShaderMaterial.new()
 	_tree_mat.shader = preload("res://shaders/trees.gdshader")
-	_trees = _multimesh(st.commit(), 128 * 128, _tree_mat)
+	_tree_mat.set_shader_parameter("height", 15.0)
+	_trees = _multimesh(_spruce_mesh(), 210 * 210, _tree_mat)
+	_birch_mat = ShaderMaterial.new()
+	_birch_mat.shader = preload("res://shaders/trees.gdshader")
+	_birch_mat.set_shader_parameter("birch", 1.0)
+	_birch_mat.set_shader_parameter("height", 13.0)
+	_birches = _multimesh(_birch_mesh(), 210 * 210, _birch_mat)
+
+
+func _tree_tri(st: SurfaceTool, v: Array, n: Array, shade: Array, out: Vector3) -> void:
+	var flip: bool = (v[1] - v[0]).cross(v[2] - v[0]).dot(out) > 0.0
+	for i in ([0, 2, 1] if flip else [0, 1, 2]):
+		st.set_normal(n[i])
+		st.set_color(Color(shade[i], 0, 0))
+		st.add_vertex(v[i])
+
+
+func _trunk(st: SurfaceTool, height: float, radius: float) -> void:
+	for i in 5:
+		var a := Vector3(cos(TAU * i / 5.0), 0, sin(TAU * i / 5.0))
+		var b := Vector3(cos(TAU * (i + 1) / 5.0), 0, sin(TAU * (i + 1) / 5.0))
+		_tree_tri(st, [a * radius, b * radius, Vector3.UP * height], [a, b, a], [2.0, 2.0, 2.0], a + b)
+
+
+## Kuusi: sahalaitaisia oksakerroksia, jotka roikkuvat reunoilta.
+func _spruce_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_trunk(st, 4.0, 0.22)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for layer in 6:
+		var y := 1.6 + layer * 2.1
+		var r := 2.7 * pow(1.0 - layer / 6.6, 0.85)
+		var top := Vector3.UP * (y + 3.0 if layer < 5 else 15.0)
+		var spin := rng.randf() * TAU
+		var ring: Array[Vector3] = []
+		for i in 12:
+			var a := spin + TAU * i / 12.0
+			var out := r * ((1.0 if i % 2 == 0 else 0.62) + rng.randf_range(-0.10, 0.10))
+			ring.append(Vector3(cos(a) * out, y - (0.55 if i % 2 == 0 else 0.0), sin(a) * out))
+		for i in 12:
+			var p := ring[i]
+			var q := ring[(i + 1) % 12]
+			var np := Vector3(p.x, r * 0.55, p.z).normalized()
+			var nq := Vector3(q.x, r * 0.55, q.z).normalized()
+			_tree_tri(st, [p, q, top], [np, nq, (np + nq).normalized()], [1.0 if i % 2 == 0 else 0.55, 0.55 if i % 2 == 0 else 1.0, 0.15], np + nq)
+	return st.commit()
+
+
+## Lehtipuu: kolme epäsäännöllistä latvustoa.
+func _birch_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_trunk(st, 9.0, 0.17)
+	for blob in [[Vector3(0, 6.2, 0), Vector3(2.1, 2.6, 2.1)], [Vector3(0.7, 8.6, 0.4), Vector3(1.8, 2.4, 1.7)], [Vector3(-0.3, 10.8, -0.3), Vector3(1.2, 2.2, 1.2)]]:
+		var c: Vector3 = blob[0]
+		var e: Vector3 = blob[1]
+		var at := func(i: int, j: int) -> Vector3:
+			var lat := PI * j / 5.0
+			var lon := TAU * (i % 8) / 8.0
+			var k := 0.62 + 0.66 * TerrainMath.hash2((i % 8) + j * 17 + int(c.y * 10.0), j)
+			if j == 0 or j == 5: k = 1.0
+			return Vector3(sin(lat) * cos(lon), cos(lat), sin(lat) * sin(lon)) * k
+		for j in 5:
+			for i in 8:
+				var q: Array = [at.call(i, j), at.call(i + 1, j), at.call(i + 1, j + 1), at.call(i, j + 1)]
+				for t in [[0, 1, 2], [0, 2, 3]]:
+					var v := []
+					var n := []
+					var s := []
+					for k in t:
+						var u: Vector3 = q[k]
+						v.append(c + u * e)
+						n.append(u.normalized())
+						s.append(clampf(0.55 + 0.5 * u.y + (u.length() - 1.0) * 1.2, 0.15, 1.2))
+					if (v[1] - v[0]).cross(v[2] - v[0]).length() > 0.0001:
+						_tree_tri(st, v, n, s, n[0] + n[1] + n[2])
+	return st.commit()
+
+
+func _build_houses() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var w := 4.2
+	var l := 6.0
+	var e := 3.6
+	var top := 6.4
+	var quad := func(p: Array, uv: Array, roof: float) -> void:
+		var n: Vector3 = (p[1] - p[0]).cross(p[2] - p[0]).normalized()
+		var mid: Vector3 = (p[0] + p[2]) * 0.5
+		if n.dot(mid - Vector3(0, 2.5, 0)) < 0.0: n = -n
+		var flip: bool = (p[1] - p[0]).cross(p[2] - p[0]).dot(n) > 0.0
+		for i in ([0, 2, 1, 0, 3, 2] if flip else [0, 1, 2, 0, 2, 3]):
+			st.set_normal(n)
+			st.set_uv(uv[i])
+			st.set_color(Color(roof, 0, 0))
+			st.add_vertex(p[i])
+	for s in [-1.0, 1.0]:
+		quad.call([Vector3(s * w, 0, -l), Vector3(s * w, 0, l), Vector3(s * w, e, l), Vector3(s * w, e, -l)], [Vector2(-l, 0), Vector2(l, 0), Vector2(l, e), Vector2(-l, e)], 0.0)
+		quad.call([Vector3(-w, 0, s * l), Vector3(w, 0, s * l), Vector3(w, e, s * l), Vector3(-w, e, s * l)], [Vector2(-w, 0), Vector2(w, 0), Vector2(w, e), Vector2(-w, e)], 0.0)
+		quad.call([Vector3(-w, e, s * l), Vector3(w, e, s * l), Vector3(0, top, s * l), Vector3(0, top, s * l)], [Vector2(-w, 5), Vector2(w, 5), Vector2(0, 7), Vector2(0, 7)], 0.0)
+		quad.call([Vector3(s * (w + 0.5), e - 0.32, -l - 0.5), Vector3(s * (w + 0.5), e - 0.32, l + 0.5), Vector3(0, top + 0.08, l + 0.5), Vector3(0, top + 0.08, -l - 0.5)], [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO], 1.0)
+		for f in [[Vector3(s * 0.4, 5.2, 1.6), Vector3(s * 0.4, 5.2, 2.4), Vector3(s * 0.4, 7.4, 2.4), Vector3(s * 0.4, 7.4, 1.6)], [Vector3(-0.4, 5.2, 2.0 + s * 0.4), Vector3(0.4, 5.2, 2.0 + s * 0.4), Vector3(0.4, 7.4, 2.0 + s * 0.4), Vector3(-0.4, 7.4, 2.0 + s * 0.4)]]:
+			quad.call(f, [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO], 1.0)
+	_house_mat = ShaderMaterial.new()
+	_house_mat.shader = preload("res://shaders/house.gdshader")
+	_houses = _multimesh(st.commit(), 64 * 64, _house_mat)
+
+
+func _build_grass() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 7:
+		var a := TAU * i / 7.0
+		var c := Vector3(cos(a), 0, sin(a)) * 0.09
+		var side := Vector3(-sin(a * 1.7), 0, cos(a * 1.7)) * 0.022
+		for v in [c - side, c + side, c * 2.4 + Vector3.UP * (0.28 + 0.14 * float(i % 3) * 0.5)]:
+			st.set_normal(Vector3.UP)
+			st.add_vertex(v)
+	_grass_mat = ShaderMaterial.new()
+	_grass_mat.shader = preload("res://shaders/grass.gdshader")
+	_grass = _multimesh(st.commit(), 110 * 110, _grass_mat)
 
 
 func _build_clouds() -> void:
 	var quad := QuadMesh.new()
-	quad.size = Vector2(2, 2)
 	_cloud_mat = ShaderMaterial.new()
 	_cloud_mat.shader = preload("res://shaders/clouds.gdshader")
-	_cloud_mat.render_priority = 1
-	_clouds = _multimesh(quad, 700, _cloud_mat)
-	var plane := PlaneMesh.new()
-	plane.size = Vector2.ONE * 360000.0
-	plane.subdivide_width = 40
-	plane.subdivide_depth = 40
-	_deck_mat = ShaderMaterial.new()
-	_deck_mat.shader = preload("res://shaders/cloud_deck.gdshader")
-	_deck = MeshKit.add(self, plane, _deck_mat)
-	_deck.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_cloud_mat.render_priority = -20
+	_cloud_mat.set_shader_parameter("low_tex", TextureKit.clouds_low())
+	_cloud_mat.set_shader_parameter("puff_tex", TextureKit.clouds_puff())
+	_clouds = MeshKit.add(self, quad, _cloud_mat)
+	_clouds.custom_aabb = AABB(Vector3.ONE * -500.0, Vector3.ONE * 1000.0)
+	_clouds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _multimesh(mesh: Mesh, count: int, material: Material) -> MultiMeshInstance3D:
@@ -324,6 +468,9 @@ func _build_smoke(m: Dictionary, y: float) -> void:
 	var sm := StandardMaterial3D.new()
 	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	sm.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+	sm.distance_fade_min_distance = 4.0
+	sm.distance_fade_max_distance = 22.0
 	sm.billboard_keep_scale = true
 	sm.vertex_color_use_as_albedo = true
 	sm.albedo_texture = tex

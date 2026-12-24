@@ -42,7 +42,7 @@ func set_signal(state: int) -> void:
 	_signal_red.visible = state == 1
 	_signal_green.visible = state == 2
 	_signal.light_color = Color(0.1, 1.0, 0.25) if state == 2 else Color(1.0, 0.08, 0.04)
-	_signal.light_energy = [0.0, 0.9, 1.0][state]
+	_signal.light_energy = [0.0, 0.9, 0.6][state]
 
 
 ## Matkustamon valot ja rampilta tuleva päivänvalo.
@@ -55,7 +55,7 @@ func set_lamps(color: Color, energy: float, sky: Color, sky_energy: float) -> vo
 
 
 func _build_hull() -> void:
-	var skin := MeshKit.mat(Color(0.235, 0.255, 0.235), 0.62, 0.15)
+	var skin := MeshKit.hull(Color(0.36, 0.38, 0.36))
 	var dark := MeshKit.mat(Color(0.03, 0.035, 0.04), 0.15, 0.4)
 	MeshKit.add(self, MeshKit.loft([
 		[-15.6, 0.62, 0.05, 0.05], [-15.4, 0.65, 0.42, 0.40], [-14.7, 0.75, 0.95, 0.90], [-13.6, 0.98, 1.45, 1.42],
@@ -63,8 +63,8 @@ func _build_hull() -> void:
 	]), skin)
 	# Takarunko jää alta auki: aukko kapenee ylöspäin kuten oikeassa koneessa.
 	MeshKit.add(self, MeshKit.loft([
-		[5.0, 1.35, 2.15, 2.15, -39, 219], [7.0, 1.46, 2.10, 2.04, -44, 224], [9.2, 1.72, 1.92, 1.80, -47, 227],
-		[11.6, 2.12, 1.48, 1.40, -50, 230], [14.0, 2.56, 0.88, 0.94, -58, 238], [16.4, 2.98, 0.22, 0.42, -70, 250],
+		[5.0, 1.35, 2.15, 2.15, -39, 219], [7.0, 1.46, 2.10, 2.04, -39, 219], [9.2, 1.72, 1.94, 1.80, -36, 216],
+		[11.6, 2.12, 1.56, 1.40, -30, 210], [14.0, 2.56, 1.00, 0.94, -30, 210], [16.4, 2.98, 0.24, 0.42, -60, 240],
 	]), skin)
 	var windows := MeshKit.loft([[-14.05, 0.90, 1.31, 1.27, 38, 142], [-13.1, 1.09, 1.68, 1.66, 34, 146], [-12.75, 1.17, 1.78, 1.77, 44, 136]])
 	MeshKit.add(self, windows, dark)
@@ -74,7 +74,7 @@ func _build_hull() -> void:
 
 
 func _build_wings() -> void:
-	var skin := MeshKit.mat(Color(0.225, 0.245, 0.225), 0.65, 0.15)
+	var skin := MeshKit.hull(Color(0.35, 0.37, 0.35), 1.0)
 	var metal := MeshKit.mat(Color(0.09, 0.09, 0.09), 0.5, 0.5)
 	var blur := StandardMaterial3D.new()
 	blur.albedo_color = Color(0.12, 0.12, 0.12, 0.10)
@@ -105,21 +105,21 @@ func _build_wings() -> void:
 
 func _build_cabin() -> void:
 	# Matkustamon pinnat eivät saa taivaan hajavaloa, joten hyppääjät piirtyvät vastavaloon.
-	var liner := MeshKit.mat(Color(0.15, 0.16, 0.145), 0.85)
+	var liner := MeshKit.quilted(Color(0.215, 0.22, 0.195))
 	liner.disable_ambient_light = true
-	var rib := MeshKit.mat(Color(0.10, 0.105, 0.10), 0.7, 0.3)
+	var rib := MeshKit.worn_metal(Color(0.11, 0.115, 0.105), 0.7, 0.3)
 	rib.disable_ambient_light = true
-	var floor_mat := MeshKit.mat(Color(0.13, 0.13, 0.12), 0.55, 0.4)
+	var floor_mat := MeshKit.worn_metal(Color(0.13, 0.13, 0.12), 0.55, 0.4, 0.8)
 	floor_mat.disable_ambient_light = true
-	var web := MeshKit.mat(Color(0.34, 0.05, 0.035), 0.95)
+	var web := MeshKit.webbing(Color(0.30, 0.055, 0.04))
 	web.disable_ambient_light = true
 	var steel := MeshKit.mat(Color(0.30, 0.30, 0.29), 0.4, 0.7)
 	steel.disable_ambient_light = true
 	var crate := MeshKit.mat(Color(0.14, 0.15, 0.10), 0.8)
 	crate.disable_ambient_light = true
 
-	MeshKit.add(self, MeshKit.loft([[FLOOR_FRONT, 1.35, 1.98, 1.98, -43, 223], [5.0, 1.35, 1.98, 1.98, -43, 223], [7.0, 1.46, 1.96, 1.92, -46, 226],
-			[9.2, 1.72, 1.80, 1.70, -49, 229], [11.6, 2.12, 1.38, 1.30, -52, 232], [14.0, 2.56, 0.80, 0.86, -60, 240]], 28, true), liner)
+	MeshKit.add(self, MeshKit.loft([[FLOOR_FRONT, 1.35, 1.98, 1.98, -43, 223], [5.0, 1.35, 1.98, 1.98, -43, 223], [7.0, 1.46, 1.96, 1.92, -41, 221],
+			[9.2, 1.72, 1.82, 1.70, -38, 218], [11.6, 2.12, 1.45, 1.30, -32, 212], [14.0, 2.56, 0.92, 0.86, -32, 212]], 28, true), liner)
 	MeshKit.cylinder(self, 2.0, 2.0, 0.1, liner, Vector3(0, 1.35, FLOOR_FRONT), Vector3(90, 0, 0), 28)
 	MeshKit.box(self, Vector3(0.8, 1.9, 0.06), rib, Vector3(0, 0.95, FLOOR_FRONT + 0.1))
 	MeshKit.box(self, Vector3(3.05, 0.12, RAMP_Z - FLOOR_FRONT), floor_mat, Vector3(0, -0.06, (RAMP_Z + FLOOR_FRONT) * 0.5))
@@ -146,10 +146,20 @@ func _build_cabin() -> void:
 		var a := -1.0 + i * 0.25
 		var b := a + 0.25
 		MeshKit.box(self, Vector3(0.44, 0.05, 0.012), rib, Vector3((a + b) * 0.5 * 1.68, 1.02 + 0.10 * pow((a + b) * 0.5, 2.0), 4.62), Vector3(0, 0, (b * b - a * a) * 0.1 / 0.42 * 57.3)).visible = absf(a + b) > 1.0
+	# Pölyinen ilma, jossa rampilta tulevat valonsäteet näkyvät
+	var dust := FogVolume.new()
+	dust.size = Vector3(4.2, 4.0, 19.0)
+	dust.position = Vector3(0, 1.6, 0.6)
+	var dm := FogMaterial.new()
+	dm.density = 0.05
+	dm.albedo = Color(0.8, 0.8, 0.78)
+	dm.edge_fade = 0.2
+	dust.material = dm
+	add_child(dust)
 	for z in [-7.5, -3.5, 0.5]:
 		var l := OmniLight3D.new()
 		l.position = Vector3(0, 2.75, z)
-		l.omni_range = 6.5
+		l.omni_range = 7.5
 		l.omni_attenuation = 1.3
 		add_child(l)
 		_lamps.append(l)
@@ -170,10 +180,10 @@ func _build_cabin() -> void:
 
 
 func _build_ramp() -> void:
-	var plate := MeshKit.mat(Color(0.115, 0.115, 0.105), 0.5, 0.45)
+	var plate := MeshKit.worn_metal(Color(0.13, 0.128, 0.115), 0.55, 0.4, 1.7)
 	var seam := MeshKit.mat(Color(0.035, 0.035, 0.033), 0.8)
 	var ring_mat := MeshKit.mat(Color(0.42, 0.42, 0.40), 0.35, 0.8)
-	var skin := MeshKit.mat(Color(0.235, 0.255, 0.235), 0.62, 0.15)
+	var skin := MeshKit.hull(Color(0.36, 0.38, 0.36))
 	_ramp = Node3D.new()
 	_ramp.position = Vector3(0, 0, RAMP_Z)
 	add_child(_ramp)

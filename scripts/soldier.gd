@@ -59,10 +59,10 @@ func _ready() -> void:
 	_time = randf() * 10.0
 	_phase = randf() * TAU
 	var cloth := MeshKit.camo_mat()
-	var gear := MeshKit.mat(Color(0.165, 0.17, 0.115), 0.95)
-	var pack := MeshKit.mat(Color(0.125, 0.135, 0.085), 0.95)
+	var gear := MeshKit.webbing(Color(0.185, 0.18, 0.13))
+	var pack := MeshKit.webbing(Color(0.145, 0.145, 0.105))
 	var black := MeshKit.mat(Color(0.03, 0.03, 0.03), 0.75)
-	var strap := MeshKit.mat(Color(0.08, 0.085, 0.06), 0.9)
+	var strap := MeshKit.fabric(Color(0.09, 0.09, 0.07), 9.0)
 	_build_torso(cloth, gear, pack, black, strap)
 	_build_head(gear, black, strap)
 	for i in 2:
@@ -105,14 +105,15 @@ func _build_torso(cloth: Material, gear: Material, pack: Material, black: Materi
 func _build_head(gear: Material, black: Material, strap: Material) -> void:
 	var skin := MeshKit.mat(Color(0.62, 0.44, 0.34), 0.65)
 	var lens := MeshKit.mat(Color(0.035, 0.04, 0.045), 0.08, 0.6)
-	var hood := MeshKit.mat(Color(0.12, 0.13, 0.09), 0.95)
+	var hood := MeshKit.fabric(Color(0.12, 0.125, 0.095), 7.0)
+	var shell := MeshKit.worn_metal(Color(0.165, 0.165, 0.125), 0.7, 0.0, 3.0)
 	_head = _joint(_spine, Vector3(0, 0.53, 0))
 	_shape(_head, "face", [[0.03, 0, -0.03, 0.03, 0.03], [0.055, 0, -0.036, 0.046, 0.052], [0.10, 0, -0.020, 0.064, 0.080], [0.16, 0, -0.008, 0.073, 0.094], [0.21, 0, 0.0, 0.071, 0.092], [0.255, 0, 0.004, 0.048, 0.062], [0.27, 0, 0.004, 0.01, 0.01]], skin, 20)
 	_shape(_head, "nose", [[0.150, 0, -0.098, 0.006, 0.006], [0.125, 0, -0.106, 0.012, 0.013], [0.110, 0, -0.104, 0.013, 0.012], [0.102, 0, -0.098, 0.004, 0.004]], skin, 10)
 	# Kaulus peittää kaulan ja leuan
 	_shape(_head, "hood", [[-0.05, 0, 0.004, 0.085, 0.080], [0.0, 0, 0.002, 0.063, 0.066], [0.04, 0, -0.020, 0.058, 0.070], [0.075, 0, -0.026, 0.062, 0.079], [0.105, 0, -0.018, 0.069, 0.087], [0.112, 0, -0.016, 0.066, 0.083]], hood, 20, 0.002)
 	_shape(_head, "nape", [[0.06, 0, 0.012, 0.060, 0.070], [0.10, 0, 0.020, 0.074, 0.084], [0.165, 0, 0.020, 0.079, 0.088], [0.20, 0, 0.018, 0.076, 0.086]], hood, 20)
-	_shape(_head, "helmet", [[0.150, 0, 0.012, 0.094, 0.112], [0.152, 0, 0.012, 0.101, 0.122], [0.185, 0, 0.010, 0.105, 0.128], [0.225, 0, 0.008, 0.100, 0.122], [0.265, 0, 0.008, 0.080, 0.099], [0.290, 0, 0.008, 0.048, 0.060], [0.300, 0, 0.008, 0.006, 0.006]], gear, 24, 0.0, 2.15)
+	_shape(_head, "helmet", [[0.150, 0, 0.012, 0.094, 0.112], [0.152, 0, 0.012, 0.101, 0.122], [0.185, 0, 0.010, 0.105, 0.128], [0.225, 0, 0.008, 0.100, 0.122], [0.265, 0, 0.008, 0.080, 0.099], [0.290, 0, 0.008, 0.048, 0.060], [0.300, 0, 0.008, 0.006, 0.006]], shell, 24, 0.0, 2.15)
 	_pouch(_head, Vector3(0.045, 0.05, 0.022), black, Vector3(0, 0.235, -0.112))
 	for s in [-1.0, 1.0]:
 		_pouch(_head, Vector3(0.035, 0.085, 0.065), black, Vector3(s * 0.088, 0.128, 0.004))
@@ -143,7 +144,7 @@ func _build_arm(i: int, cloth: Material, black: Material) -> void:
 		MeshKit.cylinder(fore, 0.026, 0.028, 0.012, black, Vector3(0, -0.165, 0.045), Vector3(90, 0, 0))
 		MeshKit.cylinder(fore, 0.021, 0.021, 0.013, MeshKit.glow_mat(Color(0.55, 0.75, 0.50), 0.25), Vector3(0, -0.165, 0.0455), Vector3(90, 0, 0))
 	var hand := _joint(fore, Vector3(0, -FOREARM, 0))
-	var glove := MeshKit.mat(Color(0.115, 0.115, 0.09), 0.9)
+	var glove := MeshKit.fabric(Color(0.125, 0.12, 0.10), 9.0)
 	_shape(hand, "palm", [[0.012, 0, 0, 0.022, 0.018], [-0.02, 0, 0, 0.034, 0.018], [-0.060, 0, 0, 0.041, 0.017], [-0.085, 0, 0, 0.038, 0.014], [-0.094, 0, 0, 0.03, 0.008]], glove, 14)
 	_pouch(hand, Vector3(0.066, 0.022, 0.014), black, Vector3(0, -0.078, 0.015))
 	for f in 4:

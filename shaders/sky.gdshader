@@ -7,15 +7,24 @@ uniform vec3 horizon : source_color = vec3(0.62, 0.76, 0.9);
 uniform float glow = 0.4;
 uniform float disc = 12.0;
 uniform float stars = 0.0;
+uniform sampler2D low_tex : repeat_enable, filter_linear_mipmap;
 
 float h3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 
 void sky() {
 	vec3 d = EYEDIR;
 	float y = max(d.y, 0.0);
-	vec3 c = mix(horizon, zenith, pow(1.0 - exp(-y * 4.0), 0.75));
+	vec3 c = mix(horizon, zenith, pow(1.0 - exp(-y * 3.4), 0.85));
 	float s = max(dot(d, sun_dir), 0.0);
 	c += sun_color * glow * (0.35 * pow(s, 6.0) + pow(s, 90.0)) * smoothstep(-0.05, 0.05, d.y);
+	c += sun_color * glow * 0.22 * exp(-y * 9.0) * pow(s, 2.0) * smoothstep(-0.02, 0.04, d.y);
+	// Ohuet yläpilvet
+	if (d.y > 0.02) {
+		vec2 q = d.xz / (d.y + 0.12);
+		float w = texture(low_tex, q * vec2(0.055, 0.16)).r * 0.6 + texture(low_tex, q * vec2(0.17, 0.40) + 0.3).r * 0.4;
+		float ci = smoothstep(0.52, 0.82, w) * smoothstep(0.02, 0.30, d.y);
+		c = mix(c, horizon * 1.05 + sun_color * glow * (0.12 + 0.5 * pow(s, 8.0)), ci * 0.42);
+	}
 	if (!AT_CUBEMAP_PASS) {
 		c += sun_color * disc * smoothstep(0.99985, 0.99992, s);
 		if (stars > 0.0 && d.y > 0.0) {

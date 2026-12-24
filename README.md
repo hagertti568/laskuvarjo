@@ -32,7 +32,7 @@ Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 1
 | T | Ajan nopeutus 1×, 2×, 4×, 8× |
 | M, F11, Esc | Mykistys, koko näyttö, tauko |
 
-Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukovalikon kohdasta **Asetukset**.
+Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukovalikon kohdasta **Asetukset**. Samassa paikassa on grafiikan laatu: Kevyt, Normaali tai Hieno.
 
 ## Rakenne
 
@@ -40,7 +40,8 @@ Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukoval
 - `scripts/jump_physics.gd`: vapaapudotuksen ja varjon fysiikka sekä pisteet.
 - `scripts/game.gd`: pelin kulku, kamera ja ryhmän muut hyppääjät.
 - `scripts/aircraft.gd`, `soldier.gd`, `parachute.gd`: mallit, jotka rakennetaan koodilla. Ne voi myöhemmin korvata omilla 3D-malleilla.
-- `scripts/world.gd` ja `shaders/`: maasto, taivas ja pilvet.
+- `scripts/world.gd` ja `shaders/`: maasto, puut, talot, taivas ja tilavuuspilvet.
+- `scripts/texture_kit.gd` ja `mesh_kit.gd`: pintatekstuurit ja materiaalit, jotka luodaan käynnistyksessä.
 - `scripts/hud.gd` ja `menu.gd`: mittaristo ja valikot.
 - `scripts/sound.gd`: äänet, jotka luodaan käynnistyksessä.
 

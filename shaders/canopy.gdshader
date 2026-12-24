@@ -5,8 +5,8 @@ render_mode cull_disabled;
 uniform float inflate = 1.0;
 uniform float brake_l = 0.0;
 uniform float brake_r = 0.0;
-uniform vec3 color_a : source_color = vec3(0.22, 0.25, 0.16);
-uniform vec3 color_b : source_color = vec3(0.17, 0.19, 0.13);
+uniform vec3 color_a : source_color = vec3(0.29, 0.30, 0.21);
+uniform vec3 color_b : source_color = vec3(0.23, 0.24, 0.17);
 uniform float lines = 0.0;
 
 void vertex() {
@@ -27,7 +27,10 @@ void fragment() {
 	float seam = smoothstep(0.03, 0.06, abs(fract(cell) - 0.5) * -1.0 + 0.5);
 	vec3 c = mix(color_a, color_b, step(1.0, mod(floor(cell), 2.0)));
 	ALBEDO = mix(c * mix(0.6, 1.0, seam), vec3(0.32, 0.33, 0.28), lines);
+	vec2 rip = abs(fract(UV * vec2(9.4, 3.7) * 6.0) - 0.5);
+	float grid = 1.0 - smoothstep(0.0, 0.05 + fwidth(UV.x) * 56.0, 0.5 - max(rip.x, rip.y));
+	ALBEDO *= 1.0 - 0.16 * grid * (1.0 - lines) * clamp(0.02 / (fwidth(UV.x) * 9.4 + 0.001), 0.0, 1.0);
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.2;
-	BACKLIGHT = vec3(0.10, 0.11, 0.07) * (1.0 - lines);
+	BACKLIGHT = vec3(0.20, 0.21, 0.12) * (1.0 - lines);
 }

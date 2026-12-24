@@ -9,6 +9,7 @@ signal to_menu
 signal settings_opened
 signal settings_closed
 signal volume_changed(id: String, value: float)
+signal quality_changed(level: int)
 signal volume_released(id: String)
 
 const SAND := Color(0.93, 0.90, 0.80)
@@ -184,7 +185,7 @@ func show_pause() -> void:
 
 
 ## Äänenvoimakkuudet. volumes: {all, ambient, effects} välillä 0..1.
-func show_settings(volumes: Dictionary) -> void:
+func show_settings(volumes: Dictionary, quality := 1) -> void:
 	var box := _new_page(0.80)
 	_label(box, "ASETUKSET", 64, SAND, _stencil).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	for k in [["all", "Kaikki äänet"], ["ambient", "Kone ja tuuli"], ["effects", "Merkkiäänet ja tehosteet"]]:
@@ -224,6 +225,26 @@ func show_settings(volumes: Dictionary) -> void:
 			slider.value += 10
 			volume_released.emit(id))
 		if id == "all": less.grab_focus.call_deferred()
+	_label(box, "Grafiikka", 26, SAND, _bold)
+	var choices := HBoxContainer.new()
+	choices.add_theme_constant_override("separation", 14)
+	box.add_child(choices)
+	var buttons: Array[Button] = []
+	var names := ["Kevyt", "Normaali", "Hieno"]
+	var mark := func(level: int) -> void:
+		for i in 3:
+			var on := i == level
+			buttons[i].add_theme_stylebox_override("normal", _style(ORANGE if on else Color(0.17, 0.19, 0.13, 0.95), Color.TRANSPARENT, 13))
+			for c in ["font_color", "font_hover_color", "font_focus_color"]:
+				buttons[i].add_theme_color_override(c, Color(0.08, 0.05, 0.02) if on and c != "font_hover_color" else SAND)
+	for i in 3:
+		var b := _button(choices, names[i], func() -> void:
+			mark.call(i)
+			quality_changed.emit(i))
+		b.name = "quality%d" % i
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		buttons.append(b)
+	mark.call(quality)
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 8
 	box.add_child(gap)

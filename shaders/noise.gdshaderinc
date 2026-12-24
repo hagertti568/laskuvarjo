@@ -40,3 +40,16 @@ float forest_at(vec2 p, float h) {
 	float edge = length(p) + (vnoise(p / 60.0) - 0.5) * 90.0;
 	return smoothstep(0.40, 0.46, f) * smoothstep(230.0, 330.0, edge) * smoothstep(1.0, 4.0, h);
 }
+
+const float HOUSE_CELL = 62.0;
+
+// Talon paikka ruudussa: xy = sijainti, z = 1 jos ruudussa on talo.
+vec3 house_at(ivec2 id) {
+	vec2 p = (vec2(id) + 0.25 + 0.5 * vec2(hash2(id + 11), hash2(id + 23))) * HOUSE_CELL;
+	float village = smoothstep(0.62, 0.78, vnoise(p / 2300.0 + 5.0 + seed_offset));
+	float on = max(step(hash2(id + 77), village * 0.42), step(0.988, hash2(id + 99)));
+	if (on < 0.5 || length(p) < 480.0) return vec3(p, 0.0);
+	float h = raw_height(p);
+	if (h < 3.0 || forest_at(p, h) > 0.35) return vec3(p, 0.0);
+	return vec3(p, 1.0);
+}

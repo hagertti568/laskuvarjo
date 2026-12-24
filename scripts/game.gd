@@ -51,6 +51,9 @@ var _exit_view := 0.0
 var _space_free := false
 var _nvg := false
 var first_person := false
+var quality := 1                # 0 = kevyt, 1 = normaali, 2 = hieno
+var _auto_quality := true       # kevennetään itsestään, kunnes pelaaja valitsee laadun
+var _slow_time := 0.0
 var _landed_time := 0.0
 var _landing_text := ["", ""]
 var _call_done := false
@@ -100,9 +103,14 @@ func _ready() -> void:
 	menu.volume_changed.connect(func(id: String, v: float) -> void:
 		sound.muted = false
 		sound.set_volume(id, v))
+	menu.quality_changed.connect(func(q: int) -> void:
+		quality = q
+		_auto_quality = false
+		world.set_quality(q))
 	menu.volume_released.connect(func(id: String) -> void:
 		if id != "ambient": sound.play("beep"))
 	_load_best()
+	_load_quality()
 	open_menu()
 
 
@@ -311,12 +319,16 @@ func _notification(what: int) -> void:
 
 func _open_settings() -> void:
 	sound.preview(true)
-	menu.show_settings(sound.volumes)
+	menu.show_settings(sound.volumes, quality)
 
 
 func _close_settings() -> void:
 	sound.preview(false)
 	sound.save_volumes()
+	var f := ConfigFile.new()
+	f.load(sound.SETTINGS_PATH)
+	if not _auto_quality: f.set_value("kuva", "laatu", quality)
+	f.save(sound.SETTINGS_PATH)
 	if state == State.MENU: menu.show_main(best)
 	else: menu.show_pause()
 
@@ -353,7 +365,19 @@ func read_controls() -> JumpPhysics.Controls:
 
 # --- Silmukka --------------------------------------------------------------
 
+## Jos kuva nykii useita sekunteja, vaihdetaan kevyempään laatuun.
+func _watch_speed(dt: float) -> void:
+	if not _auto_quality or quality == 0 or not playing(): return
+	_slow_time = _slow_time + dt if dt > 1.0 / 32.0 else maxf(0.0, _slow_time - dt * 2.0)
+	if _slow_time > 4.0:
+		_slow_time = 0.0
+		quality -= 1
+		world.set_quality(quality)
+		say("Grafiikka kevennetty", Color(0.93, 0.9, 0.8), 2.5)
+
+
 func _process(dt: float) -> void:
+	_watch_speed(dt)
 	dt = minf(dt, 0.1)
 	if state != State.MENU and state != State.DEBRIEF:
 		var c := read_controls()
@@ -560,6 +584,14 @@ func _finish_without_landing(title: String, text: String) -> void:
 	menu.show_debrief(title, text, {}, {}, false)
 
 
+func _load_quality() -> void:
+	var f := ConfigFile.new()
+	if f.load(sound.SETTINGS_PATH) == OK and f.has_section_key("kuva", "laatu"):
+		quality = clampi(int(f.get_value("kuva", "laatu")), 0, 2)
+		_auto_quality = false
+	world.set_quality(quality)
+
+
 func _load_best() -> void:
 	var f := ConfigFile.new()
 	if f.load(save_path) == OK:
@@ -655,7 +687,8 @@ func _update_view(dt: float) -> void:
 	var flying := playing() and jumper != null and jumper.mode != JumpPhysics.Mode.DOWN
 	world.set_streaks(cam.position, jumper.vel if jumper else Vector3.ZERO, clampf((air - 25.0) / 60.0, 0.0, 0.5) if flying and _exit_view <= 1.0 else 0.0)
 	world.env.tonemap_exposure = world.base_exposure * ((9.0 if mission.light == "night" else 1.5) if _nvg else 1.0)
-	_fx.visible = _nvg or hypoxia > 0.01
+	world.set_light_shafts(state == State.CABIN or (jumper != null and _exit_view > 0.0))
+	_fx.visible = quality > 0 or _nvg or hypoxia > 0.01
 	_fx.material.set_shader_parameter("nvg", 1.0 if _nvg else 0.0)
 	_fx.material.set_shader_parameter("blackout", hypoxia)
 	var near_plane := clampf(1.0 - cam.position.distance_to(_plane_pos) / 700.0, 0.0, 1.0)

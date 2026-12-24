@@ -13,6 +13,53 @@ static func mat(color: Color, rough := 0.8, metal := 0.0) -> StandardMaterial3D:
 	return m
 
 
+## Kangas: kudottu pinta ja epätasainen, kulunut väri.
+static func fabric(color: Color, texture_scale := 5.0) -> StandardMaterial3D:
+	var m := mat(color * 1.2, 0.96)
+	m.albedo_texture = TextureKit.grime()
+	return _surface(m, TextureKit.weave(), texture_scale, 0.8)
+
+
+## Reput ja liivit: nauharivit ja tikkaukset.
+static func webbing(color: Color) -> StandardMaterial3D:
+	var m := mat(color * 1.2, 0.93)
+	m.albedo_texture = TextureKit.grime()
+	return _surface(m, TextureKit.webbing(), 5.0, 0.9)
+
+
+## Käytössä kulunut metalli.
+static func worn_metal(color: Color, rough := 0.5, metal := 0.4, texture_scale := 1.2) -> StandardMaterial3D:
+	var m := mat(color * 1.2, minf(1.0, rough * 1.35), metal)
+	m.albedo_texture = TextureKit.grime()
+	m.roughness_texture = TextureKit.grunge()
+	return _surface(m, TextureKit.grit(), texture_scale, 0.35)
+
+
+static func quilted(color: Color) -> StandardMaterial3D:
+	var m := mat(color * 1.2, 0.85)
+	m.albedo_texture = TextureKit.grime()
+	return _surface(m, TextureKit.quilt(), 0.8, 0.55)
+
+
+static func _surface(m: StandardMaterial3D, normal: Texture2D, texture_scale: float, depth: float) -> StandardMaterial3D:
+	m.normal_enabled = true
+	m.normal_texture = normal
+	m.normal_scale = depth
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3.ONE * texture_scale
+	return m
+
+
+## Koneen maalattu ulkopinta.
+static func hull(color: Color, soot := 0.0) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/hull.gdshader")
+	m.set_shader_parameter("grunge", TextureKit.grunge())
+	m.set_shader_parameter("paint", color)
+	m.set_shader_parameter("soot", soot)
+	return m
+
+
 static func glow_mat(color: Color, energy := 2.0) -> StandardMaterial3D:
 	var m := mat(Color.BLACK)
 	m.emission_enabled = true
@@ -23,7 +70,7 @@ static func glow_mat(color: Color, energy := 2.0) -> StandardMaterial3D:
 
 static func camo_mat(dark := 1.0) -> StandardMaterial3D:
 	if _camo == null:
-		var tones := [Color(0.23, 0.25, 0.15), Color(0.33, 0.32, 0.20), Color(0.17, 0.14, 0.09), Color(0.10, 0.12, 0.08)]
+		var tones := [Color(0.235, 0.245, 0.165), Color(0.325, 0.305, 0.215), Color(0.180, 0.150, 0.110), Color(0.105, 0.115, 0.085)]
 		var img := Image.create(128, 128, true, Image.FORMAT_RGB8)
 		for y in 128:
 			for x in 128:
@@ -40,6 +87,9 @@ static func camo_mat(dark := 1.0) -> StandardMaterial3D:
 	m.albedo_texture = _camo
 	m.uv1_triplanar = true
 	m.uv1_scale = Vector3.ONE * 1.5
+	m.normal_enabled = true
+	m.normal_texture = TextureKit.weave()
+	m.normal_scale = 0.8
 	return m
 
 
