@@ -18,6 +18,8 @@ const O2_SECONDS := 1000.0
 var state := State.MENU
 var mission: Dictionary = Missions.LIST[0]
 var gear := Loadout.DEFAULT.duplicate(true)       # hahmon ulkonäkö, ase ja varusteet
+var campaign := Campaign.new()
+var chapter := -1               # kampanjan luku, jota pelataan; -1 = yksittäinen tehtävä
 var _dressing := false          # valikossa on auki varustesivu
 var free_options := FreeJump.DEFAULT.duplicate()   # vapaan hypyn valinnat
 var mission_weather := ""       # tehtäviin valittu sää, tyhjä = tehtävän oma
@@ -77,6 +79,7 @@ var _air_time := 0.0
 var _exit_view := 0.0
 var _space_free := false
 var _nvg := false
+var _illuminator: SpotLight3D    # kypärän infrapunavalo, joka näkyy vain pimeänäkölaitteella
 var first_person := false
 var quality := 1                # 0 = kevyt, 1 = normaali, 2 = hieno
 var _auto_quality := true       # kevennetään itsestään, kunnes pelaaja valitsee laadun
@@ -115,6 +118,15 @@ func _ready() -> void:
 		var c := Parachute.new()
 		add_child(c)
 		_team.append({body = s, chute = c})
+	_illuminator = SpotLight3D.new()
+	_illuminator.spot_range = 32.0
+	_illuminator.spot_angle = 34.0
+	_illuminator.spot_angle_attenuation = 0.7
+	_illuminator.light_energy = 0.30
+	_illuminator.spot_attenuation = 0.35
+	_illuminator.shadow_enabled = true
+	_illuminator.visible = false
+	add_child(_illuminator)
 	_master = Soldier.new()
 	add_child(_master)
 	var layer := CanvasLayer.new()
@@ -127,7 +139,9 @@ func _ready() -> void:
 	sm.shader = preload("res://shaders/screen_fx.gdshader")
 	_fx.material = sm
 	layer.add_child(_fx)
-	menu.mission_chosen.connect(func(i: int) -> void: start(i))
+	menu.mission_chosen.connect(func(i: int) -> void:
+		chapter = -1
+		start(i))
 	menu.mission_hovered.connect(_preview)
 	menu.quit_pressed.connect(_quit)
 	get_tree().auto_accept_quit = false
@@ -138,6 +152,11 @@ func _ready() -> void:
 		free_options[k] = id
 		_prepare(FreeJump.INDEX))
 	menu.gear_opened.connect(_open_gear)
+	menu.campaign_opened.connect(_open_campaign)
+	menu.chapter_opened.connect(_open_chapter)
+	menu.chapter_started.connect(func(i: int) -> void:
+		chapter = i
+		start(Campaign.chapter_mission(i)))
 	menu.missions_opened.connect(func() -> void: menu.show_missions(best, mission_weather))
 	menu.gear_changed.connect(func() -> void:
 		Loadout.save_to(save_path, gear)
@@ -167,6 +186,7 @@ func _ready() -> void:
 	_load_best()
 	free_options = FreeJump.load_options(save_path)
 	gear = Loadout.load_from(save_path)
+	campaign.load_from(save_path)
 	_wear_gear()
 	_load_quality()
 	open_menu()
@@ -175,7 +195,7 @@ func _ready() -> void:
 func _setup_input() -> void:
 	var keys := {
 		fwd = [KEY_W, KEY_UP], back = [KEY_S, KEY_DOWN], left = [KEY_A, KEY_LEFT], right = [KEY_D, KEY_RIGHT],
-		action = [KEY_SPACE], oxygen = [KEY_O], nvg = [KEY_N], cut = [KEY_C], use = [KEY_E], reload = [KEY_R], lure = [KEY_G], smoke = [KEY_H], glasses = [KEY_Z], aim = [], fire = [], time_warp = [KEY_T], pause = [KEY_ESCAPE, KEY_P],
+		action = [KEY_SPACE], oxygen = [KEY_O], nvg = [KEY_N], cut = [KEY_C], use = [KEY_E], reload = [KEY_R], wait = [KEY_Q], lure = [KEY_G], smoke = [KEY_H], glasses = [KEY_Z], aim = [], fire = [], time_warp = [KEY_T], pause = [KEY_ESCAPE, KEY_P],
 		run = [KEY_SHIFT], trick = [KEY_F], pose1 = [KEY_1, KEY_KP_1], pose2 = [KEY_2, KEY_KP_2], pose3 = [KEY_3, KEY_KP_3], pose4 = [KEY_4, KEY_KP_4],
 		view = [KEY_V], mute = [KEY_M], fullscreen = [KEY_F11],
 	}
@@ -213,6 +233,7 @@ func playing() -> bool:
 
 
 func open_menu() -> void:
+	chapter = -1
 	get_tree().paused = false
 	state = State.MENU
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -242,7 +263,7 @@ func _preview(i: int) -> void:
 
 func _prepare(i: int) -> void:
 	mission_index = i
-	mission = FreeJump.mission(free_options) if i == FreeJump.INDEX else Weather.apply(Missions.LIST[i], mission_weather)
+	mission = FreeJump.mission(free_options) if i == FreeJump.INDEX else Weather.apply(Missions.LIST[i], mission_weather if chapter < 0 else str(Campaign.CHAPTERS[chapter].weather))
 	aircraft = _planes[1 if mission.get("craft", "") == "helikopteri" else 0]
 	for p in _planes: p.visible = p == aircraft
 	if state == State.MENU: aircraft.ramp_open = 1.0
@@ -273,8 +294,10 @@ func start(i: int, intro := true) -> void:
 	get_tree().paused = false
 	_clear_ground()
 	_prepare(i)
+	_wear_gear()
+	world.keep_bare(Rect2())
 	if mission.get("task", false):
-		ground = GroundTask.new(self)
+		ground = Rescue.new(self) if mission.task is String else GroundTask.new(self)
 		add_child(ground)
 	sound.clear_radio()
 	if i == FreeJump.INDEX: FreeJump.save_options(save_path, free_options)
@@ -443,10 +466,11 @@ func _unhandled_input(e: InputEvent) -> void:
 		first_person = not first_person
 		_look = Vector2(rad_to_deg(_face) if state == State.CABIN and first_person else _look.x, 0.0)
 	elif state == State.GROUND and e.is_action_pressed("reload"): ground.kit.reload()
+	elif state == State.GROUND and ground is Rescue and e.is_action_pressed("wait"): ground.toggle_wait()
 	elif state == State.GROUND and e.is_action_pressed("lure"): ground.kit.throw("harhautin")
 	elif state == State.GROUND and e.is_action_pressed("smoke"): ground.kit.throw("savu")
 	elif state == State.GROUND and e.is_action_pressed("glasses"):
-		if "kiikari" in gear.gear: ground.kit.glasses = not ground.kit.glasses
+		if "kiikari" in ground.kit.gear: ground.kit.glasses = not ground.kit.glasses
 	elif e.is_action_pressed("time_warp"):
 		warp = WARPS[(WARPS.find(warp) + 1) % WARPS.size()]
 	elif e.is_action_pressed("action"):
@@ -903,7 +927,7 @@ func _land(surface: String) -> void:
 
 func _after_landing() -> void:
 	if ground == null or not GroundTask.possible(mission, last_result):
-		if ground and not last_result.dead: _landing_text[1] += " Radioasemalle oli liian pitkä matka, joten maatehtävä jäi tekemättä."
+		if ground and not last_result.dead: _landing_text[1] += " Kohteelle oli liian pitkä matka, joten maatehtävä jäi tekemättä."
 		_debrief()
 		return
 	state = State.GROUND
@@ -953,23 +977,44 @@ func kick(up: float, side: float) -> void:
 
 ## Pelaaja ja ryhmä pukeutuvat samaan kuvioon. Ryhmällä on aina karbiinit.
 func _wear_gear() -> void:
+	var o := worn()
 	Loadout.dress(player, gear)
-	if player.weapon_id != gear.weapon: player.arm(gear.weapon)
+	if player.weapon_id != o.weapon: player.arm(o.weapon)
 	Loadout.paint_canopy(chute, gear)
 	for t in _team:
 		Loadout.dress(t.body, gear)
 		if t.body.weapon == null: t.body.arm("karbiini")
 
 
+## Varusteet, jotka pelaajalla on mukana. Kampanjassa sotilasarvo rajaa niitä.
+func worn() -> Dictionary:
+	return gear if chapter < 0 else Loadout.limited(gear, campaign.rank())
+
+
+func _open_campaign() -> void:
+	_dressing = false
+	player.visible = false
+	chapter = -1
+	menu.show_campaign(campaign)
+
+
+func _open_chapter(i: int) -> void:
+	_dressing = false
+	player.visible = false
+	chapter = i
+	_prepare(Campaign.chapter_mission(i))
+	menu.show_briefing(i, mission)
+
+
 func _open_gear() -> void:
-	_prepare(0)
+	if chapter < 0: _prepare(0)
 	_dressing = true
 	player.visible = true
 	player.sitting = false
 	player.has_mask = false
 	player.crouch = 0.0
 	player.drop_parachute(false)
-	menu.show_gear(gear)
+	menu.show_gear(gear, campaign.rank() if chapter >= 0 else 99, chapter)
 
 
 ## Hahmo seisoo avoimen rampin edessä ja kääntyilee hitaasti.
@@ -1004,7 +1049,8 @@ func fail_ground(shot := false) -> void:
 
 func finish_ground() -> void:
 	var s := ground.score()
-	_landing_text = ["TEHTÄVÄ SUORITETTU", "Laite lähettää, ja koko ryhmä on kyydissä." + (" Kukaan ei huomannut teitä." if s.alarms == 0 else "")]
+	if ground is Rescue: _landing_text = ["PANTTIVANKI PELASTETTU", "Kaikki pääsivät kotiin." + (" Kukaan ei ehtinyt hälyttää." if s.alarms == 0 else "")]
+	else: _landing_text = ["TEHTÄVÄ SUORITETTU", "Laite lähettää, ja koko ryhmä on kyydissä." + (" Kukaan ei huomannut teitä." if s.alarms == 0 else "")]
 	_finish_task(false)
 
 
@@ -1042,7 +1088,7 @@ func _view_ground(dt: float) -> void:
 		return
 	if ground.leaving():
 		# Lähtö kuvataan ulkoa: kone nousee ja katoaa metsän yli
-		cam.position = Vector3(Outpost.PICKUP.x - 24.0, TerrainMath.ground(Outpost.PICKUP.x - 24.0, Outpost.PICKUP.z - 6.0) + 1.7, Outpost.PICKUP.z - 6.0)
+		cam.position = Vector3(ground.base.pickup.x - 24.0, TerrainMath.ground(ground.base.pickup.x - 24.0, ground.base.pickup.z - 6.0) + 1.7, ground.base.pickup.z - 6.0)
 		cam.look_at(ground.helicopter_position() + Vector3.UP * 2.0, Vector3.UP)
 		return
 	var focus: Vector3 = ray[0]
@@ -1057,21 +1103,34 @@ func _view_ground(dt: float) -> void:
 func _debrief(failed := false) -> void:
 	state = State.DEBRIEF
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var story := _record_chapter()
 	if last_score.is_empty():
-		menu.show_debrief(_landing_text[0], _landing_text[1], last_result, {}, false)
+		menu.show_debrief(_landing_text[0], _landing_text[1], last_result, {}, false, false, story)
 		return
 	var old: int = best.get(mission.id, 0)
 	var record: bool = last_score.total > old
 	if record:
 		best[mission.id] = last_score.total
 		_save_best()
-	menu.show_debrief(_landing_text[0], _landing_text[1], last_result, last_score, record, failed)
+	menu.show_debrief(_landing_text[0], _landing_text[1], last_result, last_score, record, failed, story)
+
+
+## Kampanjan luvun tulos. Tyhjä, kun pelataan yksittäistä tehtävää.
+func _record_chapter() -> Dictionary:
+	if chapter < 0: return {}
+	var story := campaign.record(chapter, last_result, last_score)
+	story.chapter = chapter
+	story.finished = campaign.finished()
+	campaign.save_to(save_path)
+	return story
 
 
 func _finish_without_landing(title: String, text: String) -> void:
 	state = State.DEBRIEF
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	menu.show_debrief(title, text, {}, {}, false)
+	last_result = {}
+	last_score = {}
+	menu.show_debrief(title, text, {}, {}, false, false, _record_chapter())
 
 
 func _load_quality() -> void:
@@ -1101,6 +1160,7 @@ func _save_best() -> void:
 
 func _step_team(dt: float) -> void:
 	for t in _team:
+		if t.landed and t.jumper == null: continue    # kulkee jo pelaajan mukana maassa
 		if t.landed:
 			JumpPhysics.step(t.jumper, JumpPhysics.Controls.new(), mission.wind, dt)
 			_keep_on_ground(t.jumper)
@@ -1188,11 +1248,14 @@ func _update_view(dt: float) -> void:
 	var air := (jumper.vel - JumpPhysics.wind_at(mission.wind, jumper.pos.y)).length() if jumper else 0.0
 	var flying := playing() and jumper != null and jumper.mode != JumpPhysics.Mode.DOWN
 	world.set_streaks(cam.position, jumper.vel if jumper else Vector3.ZERO, clampf((air - 25.0) / 60.0, 0.0, 0.5) if flying and _exit_view <= 1.0 else 0.0)
-	world.env.tonemap_exposure = world.base_exposure * ((9.0 if mission.light == "night" else 1.5) if _nvg else 1.0)
+	world.env.tonemap_exposure = world.base_exposure * ((9.0 if mission.light in ["night", "dark"] else 1.5) if _nvg else 1.0)
 	aircraft.fill.visible = state == State.CABIN or _dressing
 	world.set_light_shafts((state == State.CABIN and not (in_intro() and Intro.shot_index(_cabin_time) == 0)) or (jumper != null and _exit_view > 0.0))
 	_fx.visible = quality > 0 or _nvg or hypoxia > 0.01 or (ground != null and state == State.GROUND)
 	_fx.material.set_shader_parameter("nvg", 1.0 if _nvg else 0.0)
+	_fx.material.set_shader_parameter("tubes", 1.0 if _nvg and first_person and state == State.GROUND else 0.0)
+	_illuminator.visible = _nvg and state == State.GROUND
+	_illuminator.transform = Transform3D(cam.basis, cam.position + cam.basis.y * 0.10)
 	_fx.material.set_shader_parameter("blackout", maxf(hypoxia, ground.fade() if ground and state == State.GROUND else 0.0))
 	var near_plane := clampf(1.0 - cam.position.distance_to(_plane_pos) / 700.0, 0.0, 1.0)
 	var engine := near_plane * (0.35 if state == State.MENU else 0.75)

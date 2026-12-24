@@ -4,6 +4,8 @@ extends SceneTree
 
 const Physics := preload("res://scripts/jump_physics.gd")
 const MissionData := preload("res://scripts/missions.gd")
+const TASK := 6         # radioaseman paikka tehtävälistassa, ennen sitä ovat pelkät hypyt
+const RESCUE := 7
 const CALM := {low = 0.0, high = 0.0, to = 0.0, veer = 0.0}
 var failures := 0
 
@@ -72,13 +74,15 @@ func _play_all() -> void:
 	await process_frame
 	game.set_process(false)
 	game.hazards = false
-	for i in MissionData.LIST.size() - 1:
+	for i in TASK:
 		_play(game, i)
 	_jump_with_flip(game)
 	_play_free(game)
 	_play_faults(game)
 	_landings()
 	_play_task(game)
+	_play_rescue(game)
+	_play_campaign(game)
 	# Avaamatta jättäminen: varalaukaisin pelastaa.
 	game.start(0)
 	_fly(game, false)
@@ -176,7 +180,7 @@ func _play_faults(game: Node3D) -> void:
 
 ## Maatehtävä alusta loppuun: varjo piiloon, aukosta sisään suojan taakse, laite kiinni ja noutoon. Sitten kiinnijääminen.
 func _play_task(game: Node3D) -> void:
-	var i := MissionData.LIST.size() - 1
+	var i := TASK
 	game.start(i)
 	_fly(game, true, true)
 	var task: Node3D = game.ground
@@ -228,7 +232,7 @@ func _play_weapons(game: Node3D) -> void:
 	Loadout.save_to(game.save_path, game.gear)
 	check(Loadout.load_from(game.save_path) == game.gear, "varusteet muistetaan")
 	check(Loadout.limited({weapon = "tarkkuus", gear = ["savu", "kiikari"]}, 0) == {weapon = "pistooli", gear = ["kiikari"]}, "lukitut varusteet jäävät pois")
-	game.start(MissionData.LIST.size() - 1)
+	game.start(TASK)
 	_fly(game, true, true)
 	var task: GroundTask = game.ground
 	_hold(game, 4.0)
@@ -267,6 +271,114 @@ func _play_weapons(game: Node3D) -> void:
 	game.retry_ground()
 	check(task.health == 1.0 and target.state == "kierto" and kit.mag == 30, "uusi yritys alkaa täysillä varusteilla")
 	game.gear = Loadout.DEFAULT.duplicate(true)
+
+
+## Panttivangin pelastus: sivuportista sisään, huoneet läpi, vanki mukaan ja noutoon. Pelaaja ampuu näkemänsä vartijat.
+func _play_rescue(game: Node3D) -> void:
+	game.gear.weapon = "konepistooli"
+	game.start(RESCUE)
+	_fly(game, true, true)
+	var task: Rescue = game.ground
+	check(game.state == game.State.GROUND and game.first_person and game._nvg, "pelastus alkaa ensimmäisessä persoonassa pimeänäöllä")
+	_hold(game, 4.0)
+	for k in 60: game.advance(1.0 / 30.0, Physics.Controls.new())
+	task._armor = 0.0
+	var home: Vector3 = task.base.position
+	var go := func(x: float, z: float) -> void: _clear_to(game, home + Vector3(x, 0, z))
+	for p in [[-34, -10.5], [-24.4, -10.5]]: go.call(p[0], p[1])
+	_hold(game, 2.6)
+	go.call(-19.5, -10.5)
+	check(task.stage == Rescue.Stage.SEARCH and task._mates[0].pos.distance_to(game.jumper.pos) < 5.0, "ryhmä seuraa sivuportista sisään")
+	go.call(-19.5, -18.0)
+	go.call(17.4, -17.8)
+	go.call(17.6, -11.0)
+	_hold(game, 1.7)
+	check(not task._site.power, "generaattori sammuu")
+	for p in [[17.4, -17.8], [-15, -17.3], [-14, -7.4], [-11.2, -7.4]]: go.call(p[0], p[1])
+	_hold(game, 0.7)
+	for i in 3:
+		var c: Vector2 = Compound.CELLS[i]
+		go.call(c.x, -7.4)
+		_hold(game, 2.6)
+		go.call(c.x, -9.7)
+		if i == task._site.cell: break
+		go.call(c.x, -7.4)
+	check(task.stage == Rescue.Stage.FOUND, "panttivanki löytyy huoneesta %d" % (task._site.cell + 1))
+	_clear_to(game, task._captive.pos, 1.2)
+	_hold(game, 3.2)
+	check(task.stage == Rescue.Stage.ESCORT, "panttivanki vapaana")
+	var x: float = Compound.CELLS[task._site.cell].x
+	for p in [[x, -9.7], [x, -7.4], [0, -7.4], [0, -2.9]]: go.call(p[0], p[1])
+	_hold(game, 0.7)
+	for p in [[0, 1], [-2, 8], [0, 18.6]]: go.call(p[0], p[1])
+	_hold(game, 2.6)
+	go.call(0, 24)
+	_clear_to(game, task.base.pickup + Vector3(-12, 0, 4), 2.0)
+	check(task._captive.pos.distance_to(game.jumper.pos) < 5.0, "panttivanki pysyy mukana talosta noutopaikalle")
+	for k in 1800:
+		if task._landed(): break
+		_shoot_seen(game)
+		game.advance(1.0 / 30.0, Physics.Controls.new())
+	check(not task.base.guards[8].away, "vahvistukset saapuivat")
+	task.view(0.0)
+	for z in [13.0, 8.5]: _clear_to(game, task._heli.transform * Vector3(0, 0, z), 0.8)
+	for k in 600: if game.playing(): game.advance(1.0 / 30.0, Physics.Controls.new())
+	check(game.last_result.get("task", {}).get("done", false), "pelastus onnistuu: %s" % game.last_result.get("task", {}))
+	game.retry_ground()
+	check(task.stage == Rescue.Stage.APPROACH and task._site.power and task.base.guards[8].away, "pelastuksen voi aloittaa uudestaan")
+	game.open_menu()
+	game.gear = Loadout.DEFAULT.duplicate(true)
+
+
+## Kampanja: läpäisy avaa seuraavan luvun, arvo nousee, ja tulos säilyy tallennuksessa.
+func _play_campaign(game: Node3D) -> void:
+	var c: Campaign = game.campaign
+	c.points.clear()
+	game.menu.chapter_opened.emit(0)
+	game.menu.chapter_started.emit(0)
+	game.mask_on = true
+	_fly(game, true)
+	check(c.points.size() == 1 and c.points[0] == game.last_score.total, "ensimmäinen luku läpäisty: %s" % [c.points])
+	var weak := c.record(1, {dead = false}, {total = 100})
+	check(not weak.passed and c.points.size() == 1, "liian pienillä pisteillä ei pääse eteenpäin")
+	var up := c.record(1, {dead = false}, {total = 900})
+	check(up.passed and up.promoted == "Alikersantti" and "savut" in up.unlocked, "arvo nousee ja savut avautuvat: %s" % up)
+	check(not c.record(5, {dead = false}, {total = 1400}).passed, "maatehtävä pitää viedä loppuun")
+	c.save_to(game.save_path)
+	var again := Campaign.new()
+	again.load_from(game.save_path)
+	check(again.points == c.points, "kampanja säilyy tallennuksessa")
+	for i in Campaign.CHAPTERS.size(): check(MissionData.LIST[Campaign.chapter_mission(i)].id == Campaign.CHAPTERS[i].mission, "luvun %d tehtävä löytyy" % (i + 1))
+	game.open_menu()
+	check(game.chapter == -1, "valikko lopettaa luvun")
+
+
+## Ampuu näkyvissä olevat vartijat ennen kuin jatkaa.
+func _shoot_seen(game: Node3D) -> void:
+	var task: GroundTask = game.ground
+	for n in 240:
+		var foe := {}
+		for g in task.base.guards:
+			var near := 60.0 if task._heli_time > 0.0 else 20.0
+			if not g.away and g.state != "maassa" and task._flat(g.pos, game.jumper.pos) < near and not task.base.blocked(g.pos, game.jumper.pos, Outpost.WALL): foe = g
+		if foe.is_empty() or game.state != game.State.GROUND: return
+		var d: Vector3 = Vector3(foe.pos.x, TerrainMath.ground(foe.pos.x, foe.pos.z) + 1.15, foe.pos.z) - game.aim_ray()[0]
+		game._look = Vector2(Physics.heading_of(d), rad_to_deg(asin(d.normalized().y)))
+		var c := Physics.Controls.new()
+		c.aim = true
+		c.fire = task.kit.aim > 0.9
+		game.advance(1.0 / 30.0, c)
+		task.view(1.0 / 30.0)
+
+
+func _clear_to(game: Node3D, p: Vector3, near := 0.35) -> void:
+	for k in 9000:
+		_shoot_seen(game)
+		var d: Vector3 = p - game.jumper.pos
+		if Vector2(d.x, d.z).length() < near or game.state != game.State.GROUND: return
+		game._look = Vector2(Physics.heading_of(d), 0.0)
+		game._cam_heading = game._look.x
+		game.advance(1.0 / 30.0, Physics.Controls.new(1.0))
 
 
 func _walk_to(game: Node3D, p: Vector3, near: float, run := false) -> void:

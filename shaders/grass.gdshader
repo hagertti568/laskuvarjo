@@ -6,6 +6,7 @@ uniform vec2 center = vec2(0.0);
 uniform int side = 110;
 uniform float spacing = 0.55;
 uniform float snow = 0.0;
+uniform vec4 bare = vec4(0.0);     // suorakulmio, jossa ei kasva ruohoa (talon lattia): x, z, x, z
 varying float tip;
 varying float tint;
 
@@ -16,6 +17,7 @@ void vertex() {
 	float h = raw_height(p);
 	float edge = 1.0 - smoothstep(0.6, 0.98, length(p - center) / (float(side) * spacing * 0.5));
 	float s = (0.5 + 0.9 * hash2(id + 13)) * edge * step(0.5, h) * mix(1.0, step(0.72, hash2(id + 9)), max(snow, coast.w * 0.95));
+	if (p.x > bare.x && p.y > bare.y && p.x < bare.z && p.y < bare.w) s = 0.0;
 	float a = hash2(id + 5) * 6.283;
 	tip = VERTEX.y / 0.42;
 	vec3 v = VERTEX * s;

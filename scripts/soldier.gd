@@ -59,6 +59,7 @@ var _feet: Array[Node3D] = []
 var _toggles: Array[Node3D] = []
 var _toggle_lines: Array[Node3D] = []
 var _mask: Node3D
+var _stick: Node3D               # valotikku kypärässä, vain omalla ryhmällä
 var _floor_ruck: Node3D
 var _skeleton: Skeleton3D
 var _head_mesh: MeshInstance3D
@@ -168,7 +169,7 @@ func _build_torso() -> void:
 func _build_head(black: Material, strap: Material) -> void:
 	_head = _joint(_spine, Vector3(0, 0.53, 0))
 	# Pieni valotikku kypärän takana, josta ryhmä erottuu yöllä
-	MeshKit.capsule(_head, 0.005, 0.042, MeshKit.glow_mat(Color(0.25, 1.0, 0.35), 1.3), Vector3(0, 0.155, 0.135), Vector3(0, 0, 90))
+	_stick = MeshKit.capsule(_head, 0.005, 0.042, MeshKit.glow_mat(Color(0.25, 1.0, 0.35), 1.3), Vector3(0, 0.155, 0.135), Vector3(0, 0, 90))
 	_mask = _joint(_head, Vector3(0, 0, -0.012))
 	_shape(_mask, "mask", [[0.128, 0, -0.106, 0.014, 0.018], [0.110, 0, -0.106, 0.042, 0.036], [0.080, 0, -0.103, 0.052, 0.046], [0.046, 0, -0.090, 0.040, 0.036], [0.034, 0, -0.084, 0.01, 0.01]], black, 16)
 	MeshKit.cylinder(_mask, 0.020, 0.022, 0.03, strap, Vector3(0, 0.080, -0.152), Vector3(90, 0, 0))
@@ -354,6 +355,34 @@ func make_guard() -> void:
 	drop_parachute()
 	set_look(TextureKit.grime(), Color(0.11, 0.115, 0.12), Color(0.10, 0.105, 0.11), Color(0.17, 0.19, 0.22))
 	arm("karbiini", true)
+	_stick.visible = false
+
+
+## Panttivanki: siviilivaatteet ja huppu päässä, ei varusteita.
+func make_captive() -> void:
+	drop_parachute()
+	_stick.visible = false
+	var shirt := MeshKit.fabric(Color(0.55, 0.53, 0.48), 3.0)
+	var sack := MeshKit.fabric(Color(0.30, 0.25, 0.17), 7.0)
+	var skin := MeshKit.mat(Color(0.52, 0.36, 0.27), 0.7)
+	for m in [shirt, sack, skin]:
+		m.uv1_triplanar = false
+		m.vertex_color_use_as_albedo = true
+	for mi: MeshInstance3D in _skeleton.find_children("*", "MeshInstance3D", true, false):
+		for k in mi.mesh.get_surface_count():
+			match mi.mesh.surface_get_material(k).resource_name:
+				"uniform": mi.set_surface_override_material(k, shirt)
+				"hood": mi.set_surface_override_material(k, sack)
+				"glove", "glovepad": mi.set_surface_override_material(k, skin)
+				"rubber": pass
+				_: mi.set_surface_override_material(k, _hidden)
+
+
+## Kädet sidottuina selän takana.
+func tied() -> void:
+	for i in 2:
+		var s := -1.0 if i == 0 else 1.0
+		_reach(i, Vector3(s * 0.05, 0.02, 0.20), Vector3(s, -0.4, 0.6), 1.0)
 
 
 ## Maastopuvun kuvio sekä liivin ja kypärän väri. tint kertoo puvun kuvion värin.

@@ -15,6 +15,9 @@ signal hazards_changed(on: bool)
 signal volume_released(id: String)
 signal free_opened
 signal gear_opened
+signal campaign_opened
+signal chapter_opened(index: int)
+signal chapter_started(index: int)
 signal gear_changed
 signal missions_opened
 signal quit_pressed
@@ -38,7 +41,7 @@ const KEYS := [
 	["C", "Viallisen varjon katkaisu, maassa kyykky"],
 	["E", "Maatehtävän teot: pidä pohjassa"],
 	["Hiiren napit, R", "Tähtäys, laukaus ja lataus"],
-	["G, H, Z", "Harhautin, savu ja kiikari"],
+	["G, H, Z, Q", "Harhautin, savu, kiikari, ryhmän komento"],
 	["1, 2, 3, 4", "Vatsa, selkä, pää alas, istuma"],
 	["Hiiri, V", "Kameran kääntö, ensimmäinen persoona"],
 	["O, N", "Happinaamari, pimeänäkölaite"],
@@ -134,17 +137,18 @@ func _button(parent: Control, text: String, action: Callable, primary := false) 
 ## Päävalikko. Jokainen kohta avaa oman sivunsa.
 func show_main() -> void:
 	var box := _new_page(0.80, 640.0)
-	box.position = Vector2(56, 60)
+	box.position = Vector2(56, 20)
 	box.custom_minimum_size.x = 528
+	box.add_theme_constant_override("separation", 7)
 	_label(box, "LASKUVARJO", 78, SAND, _stencil)
 	_label(box, "HALO- ja HAHO-hyppyjä perärampilta", 25, ORANGE, _bold)
 	_gap(box, 6)
-	for k in [["Tehtävät", missions_opened, "missions"], ["Vapaa hyppy", free_opened, "free"], ["Varusteet", gear_opened, "gear"], ["Asetukset", settings_opened, "settings"], ["Lopeta", quit_pressed, "quit"]]:
+	for k in [["Kampanja", campaign_opened, "campaign"], ["Yksittäiset tehtävät", missions_opened, "missions"], ["Vapaa hyppy", free_opened, "free"], ["Varusteet", gear_opened, "gear"], ["Asetukset", settings_opened, "settings"], ["Lopeta", quit_pressed, "quit"]]:
 		var out: Signal = k[1]
-		var b := _button(box, k[0], func() -> void: out.emit(), k[2] == "missions")
+		var b := _button(box, k[0], func() -> void: out.emit(), k[2] == "campaign")
 		b.name = k[2]
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		if k[2] == "missions": b.grab_focus.call_deferred()
+		if k[2] == "campaign": b.grab_focus.call_deferred()
 	_gap(box, 6)
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -160,6 +164,71 @@ func _gap(box: Control, height: float) -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size.y = height
 	box.add_child(gap)
+
+
+## Kampanjan luvut. Läpäistyn luvun voi pelata uudestaan paremmilla pisteillä.
+func show_campaign(c: Campaign) -> void:
+	var box := _new_page(0.84, 700.0)
+	box.position = Vector2(56, 36)
+	box.custom_minimum_size.x = 588
+	box.add_theme_constant_override("separation", 7)
+	_label(box, "KAMPANJA", 66, SAND, _stencil)
+	_label(box, Campaign.NAME, 27, ORANGE, _bold)
+	var r := c.rank()
+	var line := "%s, %d pistettä" % [Campaign.RANKS[r][0], c.total()]
+	if r + 1 < Campaign.RANKS.size(): line += ". Seuraava arvo %s: %d" % [Campaign.RANKS[r + 1][0].to_lower(), Campaign.RANKS[r + 1][1]]
+	_label(box, line, 21, Color(SAND, 0.85))
+	_gap(box, 4)
+	for i in Campaign.CHAPTERS.size():
+		var open := i <= c.points.size()
+		var b := _button(box, "%d.  %s" % [i + 1, Campaign.CHAPTERS[i].name if open else "Lukittu"], func() -> void: chapter_opened.emit(i), i == c.points.size())
+		b.name = "chapter%d" % i
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.disabled = not open
+		b.add_theme_color_override("font_disabled_color", Color(SAND, 0.35))
+		b.add_theme_stylebox_override("disabled", _style(Color(0.10, 0.11, 0.08, 0.8), Color.TRANSPARENT, 13))
+		if i < c.points.size():
+			var p := _label(b, "%d pistettä" % c.points[i], 20, ORANGE)
+			p.set_anchors_and_offsets_preset(PRESET_CENTER_RIGHT, PRESET_MODE_MINSIZE, 14)
+			p.grow_horizontal = GROW_DIRECTION_BEGIN
+		if i == c.next(): b.grab_focus.call_deferred()
+	_gap(box, 4)
+	_button(box, "Takaisin", func() -> void: to_menu.emit())
+	_back = func() -> void: to_menu.emit()
+
+
+## Tehtävänanto ennen lentoa.
+func show_briefing(i: int, m: Dictionary) -> void:
+	var c: Dictionary = Campaign.CHAPTERS[i]
+	var box := _new_page(0.86, 760.0)
+	box.position = Vector2(56, 60)
+	box.custom_minimum_size.x = 650
+	_label(box, "Luku %d" % (i + 1), 27, ORANGE, _bold)
+	_label(box, c.name.to_upper(), 62, SAND, _stencil)
+	var t := _label(box, c.text, 25, SAND)
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t.custom_minimum_size.x = 650
+	_gap(box, 6)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 26)
+	box.add_child(grid)
+	var rows := [["Hyppy", "%s, %s metriä" % [m.type, _thousands(m.alt)]], ["Tuuli", "maassa %d m/s, ylhäällä %d m/s" % [roundi(m.wind.low), roundi(m.wind.high)]],
+			["Varjon avaus", "noin %s metrissä" % _thousands(m.open_call)], ["Pisteraja", "%d%s" % [c.need, ", ja maatehtävä loppuun" if c.get("task", false) else ""]]]
+	for r in rows:
+		_label(grid, r[0], 22, ORANGE, _bold)
+		_label(grid, r[1], 22, Color(SAND, 0.88))
+	_gap(box, 8)
+	var go := _button(box, "Lähde", func() -> void: chapter_started.emit(i), true)
+	go.name = "go"
+	go.grab_focus()
+	_button(box, "Varusteet", func() -> void: gear_opened.emit())
+	_button(box, "Takaisin", func() -> void: campaign_opened.emit())
+	_back = func() -> void: campaign_opened.emit()
+
+
+func _thousands(v: float) -> String:
+	return "%d %03d" % [int(v) / 1000, int(v) % 1000] if v >= 1000.0 else str(int(v))
 
 
 func show_missions(best: Dictionary, weather := "") -> void:
@@ -249,7 +318,12 @@ func _choices(parent: Control, names: Array, selected: int, picked: Callable) ->
 
 
 ## Ulkonäkö, ase ja varusteet. Muokkaa valintoja suoraan sanakirjaan o; hahmo näkyy valikon vieressä.
-func show_gear(o: Dictionary) -> void:
+## rank = sotilasarvo, joka rajaa aseita kampanjassa. chapter = luku, jonka tehtävänantoon palataan.
+func show_gear(o: Dictionary, rank := 99, chapter := -1) -> void:
+	var leave := func() -> void:
+		if chapter >= 0: chapter_opened.emit(chapter)
+		else: to_menu.emit()
+	if rank < 99: o.merge(Loadout.limited(o, rank), true)
 	var box := _new_page(0.86, 850.0)
 	box.position = Vector2(56, 36)
 	box.custom_minimum_size.x = 750
@@ -266,7 +340,7 @@ func show_gear(o: Dictionary) -> void:
 			buttons[i].name = "%s%d" % [key, i]
 			buttons[i].icon = _swatch(key, list[i])
 			buttons[i].add_theme_font_size_override("font_size", 21)
-	_label(box, "Ase", 24, SAND, _bold)
+	_label(box, "Ase" if rank >= Campaign.RANKS.size() - 2 else "Ase (himmeät saat nimetyllä sotilasarvolla)", 24, SAND, _bold)
 	var weapons := _choices(box, Loadout.WEAPON.map(func(e: Dictionary) -> String: return e.name), _index(Loadout.WEAPON, o.weapon), Callable())
 	var note := _note(box, Loadout.find(Loadout.WEAPON, o.weapon).note)
 	for i in weapons.size():
@@ -276,6 +350,7 @@ func show_gear(o: Dictionary) -> void:
 			o.weapon = Loadout.WEAPON[i].id
 			note.text = Loadout.WEAPON[i].note
 			gear_changed.emit())
+		_lock(weapons[i], Loadout.WEAPON[i], rank)
 	_label(box, "Varusteet, enintään %d" % Loadout.MAX_GEAR, 24, SAND, _bold)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -297,9 +372,20 @@ func show_gear(o: Dictionary) -> void:
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size", 21)
 		items.append(b)
+		_lock(b, g, rank)
 	mark.call()
-	_button(box, "Valmis", func() -> void: to_menu.emit(), true).grab_focus()
-	_back = func() -> void: to_menu.emit()
+	_button(box, "Valmis", leave, true).grab_focus()
+	_back = leave
+
+
+## Lukittu esine kertoo, millä sotilasarvolla sen saa.
+func _lock(b: Button, e: Dictionary, rank: int) -> void:
+	if Loadout.allowed(e, rank): return
+	b.disabled = true
+	b.text = Campaign.RANKS[e.rank][0]
+	b.tooltip_text = "%s avautuu tällä sotilasarvolla" % e.name
+	b.add_theme_color_override("font_disabled_color", Color(SAND, 0.35))
+	b.add_theme_stylebox_override("disabled", _style(Color(0.10, 0.11, 0.08, 0.8), Color.TRANSPARENT, 13))
 
 
 func _index(list: Array, id: String) -> int:
@@ -442,7 +528,7 @@ func show_settings(volumes: Dictionary, quality := 1, hazards := true) -> void:
 	_back = func() -> void: settings_closed.emit()
 
 
-func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, record: bool, retry := false) -> void:
+func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, record: bool, retry := false, story := {}) -> void:
 	var box := _new_page(0.66)
 	_label(box, title, 60, SAND, _stencil).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var d := _label(box, detail, 24, Color(SAND, 0.85))
@@ -454,7 +540,7 @@ func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, r
 				["Varjon avaus", ("varavarjo, hyvin hoidettu" if r.get("handled", false) else "varavarjo") if r.reserve else "%d m maasta" % (roundi(r.open_agl / 10.0) * 10), s.get("opening", 0), 100]]
 		if r.has("task"):
 			var t: Dictionary = r.task
-			rows.append(["Maatehtävä", ("%d min %02d s, " % [int(t.time) / 60, int(t.time) % 60] if t.done else ("laite kiinni, " if t.device > 0 else "")) + ("ei hälytyksiä" if t.alarms == 0 else "hälytyksiä %d" % t.alarms) + (", kaadettu %d" % t.downed if t.downed > 0 else ""), t.total, 500])
+			rows.append(["Maatehtävä", ("%d min %02d s, " % [int(t.time) / 60, int(t.time) % 60] if t.done else (t.goal + ", " if t.device > 0 else "")) + ("ei hälytyksiä" if t.alarms == 0 else "hälytyksiä %d" % t.alarms) + (", kaadettu %d" % t.downed if t.downed > 0 else ""), t.total, 500])
 		for k in rows:
 			if s.is_empty() and k[0] == "Näkymättömyys": continue
 			var row := HBoxContainer.new()
@@ -474,15 +560,35 @@ func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, r
 			bar.add_theme_stylebox_override("fill", _style(ORANGE, Color.TRANSPARENT, 0))
 			box.add_child(bar)
 		if not s.is_empty(): _total(box, s.total, record)
+	if not story.is_empty(): _story(box, story)
 	if retry: _button(box, "Yritä maatehtävää uudestaan", func() -> void: ground_retry.emit(), true).grab_focus.call_deferred()
 	var row2 := HBoxContainer.new()
 	row2.add_theme_constant_override("separation", 14)
 	box.add_child(row2)
-	var again := _button(row2, "Hyppää uudestaan", func() -> void: restart.emit(), true)
+	var passed: bool = story.get("passed", false)
+	if passed:
+		var on := _button(row2, "Kampanjaan" if story.finished else "Jatka kampanjaa", func() -> void:
+			to_menu.emit()
+			if story.finished: campaign_opened.emit()
+			else: chapter_opened.emit(story.chapter + 1), true)
+		on.name = "onward"
+		on.size_flags_horizontal = SIZE_EXPAND_FILL
+		on.grab_focus()
+	var again := _button(row2, "Hyppää uudestaan", func() -> void: restart.emit(), not passed)
 	again.size_flags_horizontal = SIZE_EXPAND_FILL
-	again.grab_focus()
+	if not passed: again.grab_focus()
 	_button(row2, "Päävalikko", func() -> void: to_menu.emit()).size_flags_horizontal = SIZE_EXPAND_FILL
 	_center(box, 660)
+
+
+## Kampanjan osuus arviosta: jatkuuko tarina, uusi arvo ja avautuneet varusteet.
+func _story(box: Control, story: Dictionary) -> void:
+	var lines := [["Luku läpäisty. " + story.why if story.passed else "Lukua ei läpäisty. " + story.why, SAND if story.passed else Color(0.95, 0.5, 0.35)]]
+	if story.get("promoted", "") != "": lines.append(["Uusi sotilasarvo: %s%s" % [story.promoted.to_lower(), ". Avautui: " + ", ".join(story.unlocked) if not story.unlocked.is_empty() else ""], ORANGE])
+	for k in lines:
+		var l := _label(box, k[0], 23, k[1], _bold)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 func _total(box: Control, points: int, record: bool) -> void:

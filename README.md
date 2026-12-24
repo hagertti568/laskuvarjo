@@ -15,6 +15,10 @@ Oman `.exe`-tiedoston saa Godotista: **Editor > Manage Export Templates** lataa 
 3. Avaa Godot, valitse **Import** ja valitse tiedosto `project.godot`.
 4. Paina **F5**.
 
+## Kampanja
+
+**Operaatio Hiljainen yö** kertoo kadonneen insinöörin etsinnästä kahdeksassa luvussa. Jokaisen lennon edellä on tehtävänanto, ja pisteraja avaa seuraavan luvun. Pisteistä kertyy sotilasarvoja, jotka avaavat savut, raskaan liivin, konepistoolin ja tarkkuuskiväärin. Yksittäisissä tehtävissä kaikki varusteet ovat käytössä heti.
+
 ## Tehtävät
 
 | Tehtävä | Korkeus | Idea |
@@ -25,6 +29,7 @@ Oman `.exe`-tiedoston saa Godotista: **Editor > Manage Export Templates** lataa 
 | Vesihyppy: Veneiden luo | 3 000 m | Laskeutuminen mereen poijujen keskelle, vene noutaa hyppääjän |
 | Helikopteri: Iltahyppy | 3 500 m | Hyppy helikopterin rampilta auringonlaskussa |
 | Vuoristo: Kapea tasanne | 4 000 m | Pieni laskeutumispaikka 1 700 metrin korkeudella jyrkkien rinteiden välissä |
+| Pelastus: Pimeä talo | 6 000 m | Kuuton yö: panttivanki etsitään talosta pimeänäkölaitteella ryhmän kanssa ja saatetaan helikopterille |
 | Maatehtävä: Hiljainen vieras | 4 000 m | Yöhyppy vartioidun radioaseman lähelle, hiipiminen kohteelle ja nouto helikopterilla |
 
 Tehtävä alkaa lyhyellä alkukohtauksella ruumassa. Ohjaus siirtyy sinulle, kun hahmo on noussut penkiltä ja vihreä valo palaa. **Välilyönti** ohittaa kohtauksen.
@@ -46,6 +51,7 @@ Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 1
 | E pohjassa | Maatehtävän teot: varjon piilotus ja laitteen kiinnitys |
 | Oikea ja vasen hiiren nappi | Tähtäys ja laukaus maatehtävässä |
 | R | Lataus |
+| Q | Pelastustehtävässä ryhmä odottaa tai seuraa |
 | G, H, Z | Harhautin, savu ja kiikari, jos otit ne mukaan |
 | 1, 2, 3, 4 | Asento: vatsallaan, selällään, pää alaspäin, istuen |
 | Hiiri | Kameran kääntö |
@@ -78,6 +84,18 @@ Vartijat näkevät eteensä lampun suuntaan, ja kartta näyttää heidän näkö
 
 Vartijat voi myös kaataa, jos otit aseen. Vaimennettu pistooli kuuluu vain lähelle, mutta karbiini herättää koko aseman. Aseistettua hyppääjää vartijat ampuvat. Aseetonta he yrittävät vain ottaa kiinni. Kunto palautuu, kun pysyt hetken osumatta. Eniten pisteitä saa hiipimällä kenenkään huomaamatta.
 
+## Panttivangin pelastus
+
+**Pimeä talo** kuvataan ensimmäisestä persoonasta, ja pimeänäkölaite menee päälle maassa. Laserit näkyvät vain laitteen läpi, eivätkä vartijat näe niitä.
+
+1. Piilota varjo (E) ja hiivi muurin länsisivun portille. Kaksi ryhmäläistä kulkee jäljessäsi. **Q** käskee heidät odottamaan tai seuraamaan.
+2. Pidä E pohjassa: lukot tiirikoidaan, muut ovet aukeavat heti.
+3. Pihan itäreunalla on generaattori. Kun katkaiset virran, vartijat näkevät huonosti.
+4. Panttivanki on yhdessä kolmesta takahuoneesta. Huone vaihtuu joka yrityksellä.
+5. Vapauta panttivanki (E) ja saata hänet noutopaikalle. Helikopterin ääni houkuttelee paikalle auton ja neljä vartijaa, joten puolusta paikkaa laskeutumiseen asti.
+
+Ryhmä ampuu, kun sinä ammut tai kun teidät huomataan.
+
 ## Varusteet
 
 Päävalikon **Varusteet** näyttää hahmon ruumassa. Valitse maastopuku, kypärä, varjon väri, ase ja enintään kaksi varustetta:
@@ -96,6 +114,8 @@ Tehtäviin voi vaihtaa sään tehtävälistan oikean alakulman napista **Tehtäv
 ## Rakenne
 
 - `scripts/missions.gd`: tehtävät, tuuli, korkeudet ja valaistus. Helpoin paikka aloittaa muokkaus.
+- `scripts/campaign.gd`: kampanjan luvut, tekstit, pisterajat ja sotilasarvot.
+- `scripts/rescue.gd` ja `scripts/compound.gd`: panttivangin pelastus sekä talo, ovet ja reitit.
 - `scripts/loadout.gd`: maastopuvut, aseet ja varusteet. `scripts/weapon_kit.gd` piirtää aseet ja `scripts/arsenal.gd` hoitaa ampumisen.
 - `scripts/weather.gd`: säät ja vuorokaudenajat. Uusi sää syntyy lisäämällä rivi listaan.
 - `scripts/free_jump.gd`: vapaan hypyn korkeudet ja paikat.

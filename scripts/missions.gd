@@ -2,7 +2,7 @@ class_name Missions
 ## Tehtävät ja valaistus. Lisää uusi tehtävä kopioimalla yksi lohko listaan.
 ## coast = aavikkorannikko: suunta sisämaahan ja maalialueen etäisyys rannasta.
 ## sea = maali on meressä, mountain = vuoristo, ground = maalialueen korkeus merenpinnasta, clearing = tasanteen säde ja reunan loppu.
-## task = laskeutumisen jälkeen alkaa maatehtävä (scripts/ground_task.gd).
+## task = laskeutumisen jälkeen alkaa maatehtävä: true = radioasema (ground_task.gd), "vanki" = panttivangin pelastus (rescue.gd).
 ## craft = "helikopteri" vaihtaa koneen.
 ## Korkeudet ja etäisyydet metreinä, tuuli m/s, suunnat asteina.
 
@@ -61,6 +61,14 @@ const LIST: Array[Dictionary] = [
 		wind = {low = 2.5, high = 12.0, to = 330.0, veer = 25.0}, seed = Vector2(21.4, 5.1), clearing = Vector2(420.0, 1300.0),
 		light = "moon", snow = 0.0, cloud_alt = 2600.0, cover = 0.20, cloud_thick = 450.0, radars = [], radar_floor = 0.0,
 	},
+	{
+		id = "vanki", type = "Pelastus", name = "Pimeä talo", task = "vanki",
+		brief = "Kuuton yö aavikolla. Etsi panttivanki muurien ympäröimästä talosta pimeänäkölaitteella ja saata hänet kotiin.",
+		alt = 6000.0, heading = 330.0, distance = 0.0, open_window = [700.0, 1500.0], open_call = 1200.0,
+		wind = {low = 2.0, high = 14.0, to = 80.0, veer = 25.0}, seed = Vector2(3.2, 11.7), clearing = Vector2(430.0, 1300.0),
+		coast = {inland = 285.0, distance = 9000.0},
+		light = "dark", snow = 0.0, cloud_alt = 3600.0, cover = 0.10, cloud_thick = 450.0, radars = [], radar_floor = 0.0,
+	},
 ]
 
 ## sun_side = auringon suunta koneen perän suhteen, jotta ramppi avautuu vastavaloon.
@@ -83,6 +91,10 @@ const LIGHTS := {
 		ambient = Color(0.30, 0.42, 0.66), ambient_energy = 0.36, zenith = Color(0.026, 0.042, 0.085), horizon = Color(0.13, 0.17, 0.25),
 		fog = 0.000040, mist = 0.00040, exposure = 1.45, night = 1.0, stars = 0.9, glow = 0.16, disc = 3.0,
 		cloud_lit = Color(0.36, 0.42, 0.54), cloud_shade = Color(0.075, 0.10, 0.16), lamp = Color(1.0, 0.30, 0.20), lamp_energy = 0.62},
+	dark = {sun_side = 150.0, sun_height = 32.0, sun = Color(0.60, 0.72, 1.0), sun_energy = 0.10,
+		ambient = Color(0.30, 0.40, 0.62), ambient_energy = 0.085, zenith = Color(0.012, 0.018, 0.036), horizon = Color(0.045, 0.058, 0.085),
+		fog = 0.000040, mist = 0.00040, exposure = 1.2, night = 1.0, stars = 1.0, glow = 0.04, disc = 0.0,
+		cloud_lit = Color(0.10, 0.12, 0.17), cloud_shade = Color(0.03, 0.04, 0.06), lamp = Color(1.0, 0.30, 0.20), lamp_energy = 0.62},
 	sunset = {sun_side = 12.0, sun_height = 5.5, sun = Color(1.0, 0.54, 0.26), sun_energy = 2.2,
 		ambient = Color(0.52, 0.52, 0.62), ambient_energy = 0.50, zenith = Color(0.13, 0.20, 0.42), horizon = Color(0.98, 0.60, 0.38),
 		haze = Color(0.66, 0.46, 0.44), saturation = 0.96,

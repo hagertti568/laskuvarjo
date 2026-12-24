@@ -21,6 +21,10 @@ const RADIO := {
 	piilota = "Kakkonen: Piilottakaa varjot.", kohde = "Hyppymestari: Edetkää radioasemalle. Varokaa vartijoita.",
 	laite = "Hyppymestari: Laite toimii. Siirtykää noutopaikalle.", nouto = "Helikopteri: Olemme tulossa. Laskeudumme pian.",
 	halytys = "Kakkonen: Teidät havaittiin. Juokse suojaan!", kyydissa = "Helikopteri: Kaikki kyydissä. Lähdemme.",
+	perassa = "Kakkonen: Olemme perässäsi. Mennään hiljaa.", sisalla = "Kolmonen: Olemme sisällä. Tutkitaan huoneet.",
+	virta = "Kolmonen: Virrat poikki. Nyt on pimeää.", loytyi = "Kakkonen: Panttivanki löytyi.",
+	vapaa = "Kolmonen: Panttivanki on kunnossa. Pois täältä.", ajoneuvo = "Kolmonen: Ajoneuvo lähestyy. Pitäkää asemat.",
+	odotamme = "Kakkonen: Odotamme tässä.", seuraamme = "Kakkonen: Seuraamme.",
 	vara = "Kakkonen: Varavarjo auki. Hyvin hoidettu.",
 	sivutuuli = "Hyppymestari: Kova sivutuuli. Varokaa laskeutumista.",
 }

@@ -10,7 +10,6 @@ const RUN := 4.8
 const CROUCH := 1.35
 const HIDE_TIME := 2.5
 const DEVICE_TIME := 4.0
-const VIEW := 40.0              ## Kuinka kauas vartija näkee seisovan hyppääjän (m)
 const LOW_VIEW := 0.42          ## Kyykyssä näkyy vain näin suurelta osalta matkaa
 const VIEW_COS := 0.60          ## Näkökentän puolikas noin 53 astetta
 const CATCH := 1.5
@@ -40,6 +39,7 @@ var _speed := 0.0
 var _fade := 0.0
 var _faded := Callable()
 var _tower_alert := 0.0
+var _alarm_time := 0.0          ## Viimeisin havainto
 var _heli: Helicopter
 var _light: SpotLight3D         ## Helikopterin laskeutumisvalo
 var _heli_time := -1.0          ## Alle nollan: helikopteria ei ole vielä kutsuttu
@@ -59,21 +59,25 @@ func _init(g: Node3D) -> void:
 
 
 func _ready() -> void:
-	base = Outpost.new()
+	base = _make_base()
 	add_child(base)
 	base.reset()
 	base.view(0.0)
-	kit = Arsenal.new(self, game.gear)
+	kit = Arsenal.new(self, game.worn())
 	add_child(kit)
 	kit.reset()
 	_armor = 0.55 if "liivi" in kit.gear else 1.0
+
+
+func _make_base() -> Outpost:
+	return Outpost.new()
 
 
 ## Hypyn aikana vartijat kiertävät asemaa, mutta eivät vielä etsi ketään.
 func idle(dt: float) -> void:
 	time += dt
 	base.step_light(time)
-	for g in base.guards: _act(g, Vector3.INF, dt)
+	for g in base.guards: if not g.away: _act(g, Vector3.INF, dt)
 	base.view(dt)
 
 
@@ -125,8 +129,8 @@ func _reset(p: Phase) -> void:
 func goal() -> Vector3:
 	match phase:
 		Phase.HIDE: return _chute_at
-		Phase.SNEAK: return base.position + Outpost.TARGET
-	return Outpost.PICKUP
+		Phase.SNEAK: return base.position + base.target
+	return base.pickup
 
 
 func title() -> String:
@@ -251,18 +255,26 @@ func _use(dt: float, c: JumpPhysics.Controls) -> void:
 	if progress < 1.0: return
 	progress = 0.0
 	busy = ""
+	_done_using()
+
+
+## E pohjassa tehty työ valmistui.
+func _done_using() -> void:
 	if phase == Phase.HIDE:
-		_faded = func() -> void:
-			phase = Phase.SNEAK
-			_clear_landing()
-			game.sound.radio("kohde")
-			game.say("Varjot piilossa", Color(0.5, 1.0, 0.45), 2.5)
-	else:
-		phase = Phase.LEAVE
-		base.device.visible = true
-		game.sound.play("beep")
-		game.sound.radio("laite")
-		game.say("Laite kiinni. Siirry noutopaikalle.", Color(0.5, 1.0, 0.45), 3.0)
+		_faded = _begin_sneak
+		return
+	phase = Phase.LEAVE
+	base.device.visible = true
+	game.sound.play("beep")
+	game.sound.radio("laite")
+	game.say("Laite kiinni. Siirry noutopaikalle.", Color(0.5, 1.0, 0.45), 3.0)
+
+
+func _begin_sneak() -> void:
+	phase = Phase.SNEAK
+	_clear_landing()
+	game.sound.radio("kohde")
+	game.say("Varjot piilossa", Color(0.5, 1.0, 0.45), 2.5)
 
 
 ## Varjot katoavat näkyvistä, ja muu ryhmä siirtyy odottamaan noutopaikan laidalle.
@@ -271,7 +283,7 @@ func _clear_landing() -> void:
 	game.player.drop_parachute()
 	for t in game._team:
 		t.body.drop_parachute()
-		var at := Outpost.PICKUP + Vector3(-15.0 - t.slot * 2.2, 0, 7.0 + (t.slot % 2) * 2.5)
+		var at := base.pickup + Vector3(-15.0 - t.slot * 2.2, 0, 7.0 + (t.slot % 2) * 2.5)
 		if t.jumper == null: continue
 		t.jumper.pos = at + Vector3.UP * (TerrainMath.ground(at.x, at.z) + Soldier.HIP)
 		t.jumper.heading = 80.0 + t.slot * 70.0
@@ -286,20 +298,20 @@ func _step_guards(dt: float) -> void:
 	if _speed > 0.5: noise = 2.5 if crouched else (24.0 if _speed > 3.0 else 8.0)
 	danger = 0.0
 	for g in base.guards:
-		if g.state == "maassa": continue
+		if g.state == "maassa" or g.away: continue
 		_sense(g, p, noise, dt)
 		_find_downed(g)
-		if g.state == "jahti" and kit.armed(): _shoot(g, p, dt)
+		if g.state == "jahti" and _hostile(): _shoot(g, p, dt)
 		if game.state != game.State.GROUND: return
 		_act(g, p, dt)
 		danger = maxf(danger, 1.0 if g.state == "jahti" else g.alert)
-		if g.state == "jahti" and _flat(g.pos, p) < CATCH:
+		if g.state == "jahti" and not _hostile() and _flat(g.pos, p) < CATCH:
 			phase = Phase.DONE
 			_faded = Callable()
 			game.fail_ground()
 			return
 	# Valonheittimen keila paljastaa, ellei ole suojan takana
-	var lit := _flat(base.spot, p) < 5.0 and not base.blocked(base.position + Outpost.TOWER, p, Outpost.COVER if crouched else Outpost.WALL)
+	var lit := base.lit(p, Outpost.COVER if crouched else Outpost.WALL)
 	_tower_alert = clampf(_tower_alert + (dt * (0.55 if crouched else 1.1) if lit else -dt * 0.4), 0.0, 1.0)
 	danger = maxf(danger, _tower_alert)
 	if _tower_alert >= 1.0:
@@ -311,7 +323,7 @@ func _step_guards(dt: float) -> void:
 func _sense(g: Dictionary, p: Vector3, noise: float, dt: float) -> void:
 	var d := Vector3(p.x - g.pos.x, 0, p.z - g.pos.z)
 	var dist := d.length()
-	var view := VIEW * (LOW_VIEW if crouched else 1.0) * (1.25 if g.state == "jahti" else 1.0)
+	var view := base.sight_of(g) * (LOW_VIEW if crouched else 1.0) * (1.25 if g.state == "jahti" else 1.0)
 	var sees := dist < view and d.normalized().dot(JumpPhysics.heading_vec(g.yaw)) > VIEW_COS
 	if dist < (1.6 if crouched else 3.5): sees = true
 	if sees: sees = not base.blocked(g.pos, p, Outpost.COVER if crouched else Outpost.WALL) and not kit.smoke_between(g.pos, p)
@@ -339,12 +351,15 @@ func _search(g: Dictionary, at: Vector3) -> void:
 
 ## Hälytys: lähellä olevat vartijat lähtevät perään.
 func _raise(p: Vector3) -> void:
-	alarms += 1
-	game.sound.play("horn")
-	game.sound.urgent("halytys")
-	game.say("Sinut havaittiin!", Color(1, 0.3, 0.2), 2.5)
+	# Saman tulitaistelun aikana hälytys lasketaan vain kerran
+	if alarms == 0 or time - _alarm_time > 25.0:
+		alarms += 1
+		game.sound.play("horn")
+		game.sound.urgent("halytys")
+		game.say("Sinut havaittiin!", Color(1, 0.3, 0.2), 2.5)
+	_alarm_time = time
 	for g in base.guards:
-		if g.state != "maassa" and _flat(g.pos, p) < 75.0:
+		if g.state != "maassa" and not g.away and _flat(g.pos, p) < base.alarm_range:
 			g.state = "jahti"
 			g.look = 0.0
 			g.alert = 1.0
@@ -352,17 +367,24 @@ func _raise(p: Vector3) -> void:
 			g.seen_at = p
 
 
+## Ampuvatko vartijat? Aseettoman pelaajan he yrittävät vain ottaa kiinni.
+func _hostile() -> bool:
+	return kit.armed()
+
+
 ## Kaatunut toveri paljastaa tunkeutujan: koko vartio alkaa etsiä.
 func _find_downed(g: Dictionary) -> void:
 	for d in base.guards:
-		if d.state != "maassa" or d.found or _flat(g.pos, d.pos) > VIEW * 0.6: continue
+		if d.state != "maassa" or d.found or _flat(g.pos, d.pos) > base.sight_of(g) * 0.6: continue
 		var to: Vector3 = d.pos - g.pos
 		to.y = 0.0
 		if to.length() > 2.0 and to.normalized().dot(JumpPhysics.heading_vec(g.yaw)) < VIEW_COS: continue
 		if base.blocked(g.pos, d.pos, Outpost.COVER) or kit.smoke_between(g.pos, d.pos): continue
 		d.found = true
-		alarms += 1
-		game.sound.play("horn")
+		if alarms == 0 or time - _alarm_time > 25.0:
+			alarms += 1
+			game.sound.play("horn")
+		_alarm_time = time
 		game.say("Kaatunut vartija löytyi!", Color(1, 0.3, 0.2), 2.5)
 		for k in base.guards:
 			if k.state == "kierto" or k.state == "etsii":
@@ -374,7 +396,7 @@ func _find_downed(g: Dictionary) -> void:
 func heard(noise: float) -> void:
 	var p: Vector3 = game.jumper.pos
 	for g in base.guards:
-		if g.state in ["maassa", "jahti"] or _flat(g.pos, p) > noise: continue
+		if g.away or g.state in ["maassa", "jahti"] or _flat(g.pos, p) > noise: continue
 		if noise > 60.0:
 			_raise(p)
 			return
@@ -444,8 +466,13 @@ func _act(g: Dictionary, p: Vector3, dt: float) -> void:
 	var to: Vector3 = g.pos
 	match g.state:
 		"kierto":
-			var route: Array = Outpost.ROUTES[g.id]
-			var q: Vector2 = route[g.next]
+			var route: Array = base.routes[g.id]
+			if route.size() == 1 and _flat(g.pos, base.position + Vector3(route[0].x, 0, route[0].y)) < 0.6:
+				# Paikallaan seisova vartija katselee ympärilleen
+				g.yaw = fposmod(g.yaw + cos(time * 0.45 + g.id * 1.7) * 14.0 * dt, 360.0)
+				g.speed = 0.0
+				return
+			var q: Vector2 = route[g.next % route.size()]
 			to = base.position + Vector3(q.x, 0, q.y)
 			g.timer -= dt
 			if _flat(g.pos, to) < 0.5:
@@ -469,11 +496,12 @@ func _act(g: Dictionary, p: Vector3, dt: float) -> void:
 			to = g.seen_at
 			speed = 4.25
 			# Aseistettua pelaajaa vartija lähestyy varoen ja ampuu matkan päästä
-			if kit.armed() and g.blind < 0.3 and _flat(g.pos, p) < 26.0: speed = 0.0
+			if _hostile() and g.blind < 0.3 and _flat(g.pos, p) < 26.0: speed = 0.0
 			if g.blind > 5.0 or (g.blind > 1.5 and _flat(g.pos, to) < 1.5):
 				_search(g, g.seen_at)
 				g.alert = 0.7
-	var d := Vector3(to.x - g.pos.x, 0, to.z - g.pos.z)
+	var way := base.next_point(g, to) if speed > 0.0 else to
+	var d := Vector3(way.x - g.pos.x, 0, way.z - g.pos.z)
 	if d.length() > 0.3 and g.look <= 0.0:
 		var turn := JumpPhysics.angle_diff(JumpPhysics.heading_of(d), g.yaw)
 		g.yaw = fposmod(g.yaw + clampf(turn, -200.0 * dt, 200.0 * dt), 360.0)
@@ -497,7 +525,7 @@ func _landed() -> bool:
 
 
 func _step_heli(dt: float) -> void:
-	if phase == Phase.LEAVE and _heli_time < 0.0 and _flat(game.jumper.pos, Outpost.PICKUP) < 60.0:
+	if phase == Phase.LEAVE and _heli_time < 0.0 and _flat(game.jumper.pos, base.pickup) < 60.0:
 		_heli_time = 0.0
 		_heli.visible = true
 		game.sound.rotor = true
@@ -509,11 +537,11 @@ func _step_heli(dt: float) -> void:
 	if was < HELI_TIME - 8.0 and _heli_time >= HELI_TIME - 8.0:
 		# Roottorin ääni houkuttelee vartijat tarkistamaan noutopaikan
 		for g in base.guards:
-			if g.state == "kierto": _search(g, Outpost.PICKUP)
+			if g.state == "kierto": _search(g, base.pickup)
 	_heli.ramp_open = clampf((_heli_time - HELI_TIME) / 2.0 + 0.55, 0.0, 1.0)
 	if phase == Phase.LEAVE and _landed():
 		var q: Vector3 = _heli.transform.affine_inverse() * game.jumper.pos
-		if absf(q.x) < 1.4 and q.z > 5.2 and q.z < 9.6:
+		if absf(q.x) < 1.4 and q.z > 5.2 and q.z < 9.6 and _may_board():
 			phase = Phase.DONE
 			_leave_time = 0.0
 			game.sound.play("tick")
@@ -527,9 +555,14 @@ func _step_heli(dt: float) -> void:
 		if _leave_time > 6.0: game.finish_ground()
 
 
+## Onko kaikki koossa lähtöä varten?
+func _may_board() -> bool:
+	return true
+
+
 ## Helikopterin paikka: lähestyminen lounaasta, lasku ja lähtö.
 func _place_heli() -> void:
-	var g := TerrainMath.ground(Outpost.PICKUP.x, Outpost.PICKUP.z)
+	var g := TerrainMath.ground(base.pickup.x, base.pickup.z)
 	var left := maxf(0.0, HELI_TIME - _heli_time)
 	var gone := maxf(0.0, _leave_time - 0.8)
 	var far := left * left * 1.35 + maxf(0.0, left - 14.0) * 12.0
@@ -538,7 +571,7 @@ func _place_heli() -> void:
 	var yaw := deg_to_rad(28.0)
 	var nose := Basis(Vector3.UP, yaw) * Vector3.FORWARD
 	_heli.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, 0.13 * smoothstep(1.0, 6.0, left) - 0.10 * smoothstep(0.5, 2.5, gone)),
-			Vector3(Outpost.PICKUP.x, g + 0.75 + up, Outpost.PICKUP.z) - nose * far + nose * gone * gone * 2.0)
+			Vector3(base.pickup.x, g + 0.75 + up, base.pickup.z) - nose * far + nose * gone * gone * 2.0)
 	_light.visible = true
 	_light.global_transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -1.05), _heli.transform * Vector3(0, -0.2, -8.6))
 
@@ -568,6 +601,10 @@ func view(dt: float) -> void:
 	if busy != "": body.work(time, 1.0)
 	body.look(clampf(wrapf(deg_to_rad(JumpPhysics.angle_diff(j.heading, game.view_heading())), -PI, PI), -0.9, 0.9) if _speed < 0.3 else 0.0)
 	_stand(body, j)
+	_view_team(dt)
+
+
+func _view_team(dt: float) -> void:
 	if phase != Phase.HIDE:
 		for t in game._team:
 			if t.jumper == null: continue
@@ -586,7 +623,7 @@ func _stand(body: Soldier, j: JumpPhysics.Jumper) -> void:
 ## Pisteet: laite 200, näkymättömyys 200, aika 100.
 func score() -> Dictionary:
 	var done := phase == Phase.DONE and _leave_time >= 0.0
-	var device := 200 if base.device.visible else 0
+	var device := 200 if base.device and base.device.visible else 0
 	var quiet := maxi(0, 200 - alarms * 80 - kit.downed * 10) if done else 0
 	var quick := roundi(100.0 * clampf(1.0 - (time - 240.0) / 360.0, 0.0, 1.0)) if done else 0
-	return {device = device, quiet = quiet, quick = quick, total = device + quiet + quick, time = time, alarms = alarms, downed = kit.downed, done = done}
+	return {device = device, quiet = quiet, quick = quick, total = device + quiet + quick, time = time, alarms = alarms, downed = kit.downed, done = done, goal = "laite kiinni"}

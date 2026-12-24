@@ -3,16 +3,19 @@ extends Node3D
 ## Vartioitu radioasema: rakennukset, suojat, valot ja vartijat. Rakennetaan kokonaan koodissa.
 ## Kaikki esteet ovat akselien suuntaisia laatikoita, joten törmäys ja näköeste ovat samaa laskentaa.
 
-const CENTER := Vector3(120, 0, -115)       ## Aseman keskikohta maalialueelta katsoen
-const PICKUP := Vector3(205, 0, 42)         ## Helikopterin laskeutumispaikka
-const TARGET := Vector3(16, 0, 10.2)        ## Kohta radioaseman vieressä, johon laite kiinnitetään
-const TOWER := Vector3(-22, 0, -17)
-const HALF := Vector2(28, 22)               ## Aidan puolikkaat
 const WALL := 1.55                          ## Tätä korkeampi este peittää seisovan, matalampi vain kyykyssä olevan
 const COVER := 0.75
 
-## Vartijoiden kiertoreitit aseman omissa koordinaateissa
-const ROUTES := [
+var center := Vector3(120, 0, -115)         ## Aseman keskikohta maalialueelta katsoen
+var pickup := Vector3(205, 0, 42)           ## Helikopterin laskeutumispaikka
+var target := Vector3(16, 0, 10.2)          ## Kohta radioaseman vieressä, johon laite kiinnitetään
+var tower := Vector3(-22, 0, -17)
+var clear_half := Vector2(39, 33)           ## Tällä alueella aseman ympärillä ei ole kiviä
+var alarm_range := 75.0                     ## Näin kaukaa vartijat juoksevat hälytykseen
+var sight := 40.0                           ## Kuinka kauas vartija näkee seisovan hyppääjän (m)
+
+## Vartijoiden kiertoreitit aseman omissa koordinaateissa. Yhden pisteen reitillä vartija seisoo paikallaan.
+var routes: Array = [
 	[Vector2(12, 3), Vector2(22.5, 3), Vector2(22.5, 13), Vector2(11.5, 13)],
 	[Vector2(-25, 0), Vector2(-6, 0), Vector2(-6, 5), Vector2(-24, 4)],
 	[Vector2(-34, -28), Vector2(34, -28), Vector2(34, 28), Vector2(-34, 28)],
@@ -32,21 +35,46 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.seed = 11
-	_y = TerrainMath.ground(CENTER.x, CENTER.z)
-	position = Vector3(CENTER.x, _y, CENTER.z)
+	_plan()
+	_y = TerrainMath.ground(center.x, center.z)
+	position = Vector3(center.x, _y, center.z)
+	_build()
+	_build_cover()
+	for i in routes.size(): _add_guard(i)
+
+
+## Aliluokka vaihtaa tässä paikat ja reitit.
+func _plan() -> void:
+	pass
+
+
+func _build() -> void:
 	_build_fence()
 	_build_yard()
 	_build_tower()
-	_build_cover()
-	for i in ROUTES.size(): _add_guard(i)
+
+
+## Osuuko valonheitin pisteeseen?
+func lit(p: Vector3, height: float) -> bool:
+	return Vector2(spot.x - p.x, spot.z - p.z).length() < 5.0 and not blocked(position + tower, p, height)
+
+
+## Seuraava kohta matkalla määränpäähän. Avoimella asemalla kuljetaan suoraan.
+func next_point(_g: Dictionary, to: Vector3) -> Vector3:
+	return to
+
+
+## Näkeekö tämä vartija kauas? Aliluokka lyhentää matkaa pimeässä.
+func sight_of(_g: Dictionary) -> float:
+	return sight
 
 
 func reset() -> void:
-	device.visible = false
+	if device: device.visible = false
 	for g in guards:
-		var p: Vector2 = ROUTES[g.id][0]
+		var p: Vector2 = routes[g.id][0]
 		g.merge({pos = position + Vector3(p.x, 0, p.y), next = 1, state = "kierto", alert = 0.0, seen_at = Vector3.ZERO, timer = 1.0, look = 0.0, yaw = 0.0, speed = 0.0, blind = 0.0,
-			health = 1.0, fall = 0.0, aim = 0.0, shot = 0.0, found = false}, true)
+			health = 1.0, fall = 0.0, aim = 0.0, shot = 0.0, found = false, spotted = true, away = false}, true)
 		g.torch.visible = true
 
 
@@ -120,7 +148,7 @@ func hit_guard(from: Vector3, dir: Vector3, length: float) -> Dictionary:
 	var best := {}
 	var flat := Vector2(dir.x, dir.z)
 	for g in guards:
-		if g.state == "maassa": continue
+		if g.state == "maassa" or g.away: continue
 		var to := Vector2(g.pos.x - from.x, g.pos.z - from.z)
 		var t := to.dot(flat) / maxf(flat.length_squared(), 0.0001)
 		if t <= 0.0 or t > best.get("distance", length): continue
@@ -231,16 +259,16 @@ func _build_tower() -> void:
 	var h := 6.5
 	for x in [-1.0, 1.0]:
 		for z in [-1.0, 1.0]:
-			MeshKit.rod(self, TOWER + Vector3(x * 1.5, 0, z * 1.5), TOWER + Vector3(x * 1.15, h + 2.3, z * 1.15), 0.09, wood)
-		MeshKit.rod(self, TOWER + Vector3(x * 1.45, 0.4, -1.45), TOWER + Vector3(x * 1.2, h, 1.2), 0.05, wood)
-		MeshKit.rod(self, TOWER + Vector3(-1.45, 0.4, x * 1.45), TOWER + Vector3(1.2, h, x * 1.2), 0.05, wood)
-		MeshKit.box(self, Vector3(0.06, 0.95, 2.4), wood, TOWER + Vector3(x * 1.2, h + 0.5, 0))
-		MeshKit.box(self, Vector3(2.4, 0.95, 0.06), wood, TOWER + Vector3(0, h + 0.5, x * 1.2))
-	MeshKit.box(self, Vector3(2.6, 0.12, 2.6), wood, TOWER + Vector3(0, h, 0))
-	MeshKit.box(self, Vector3(3.1, 0.12, 3.1), MeshKit.worn_metal(Color(0.16, 0.17, 0.14), 0.8, 0.2), TOWER + Vector3(0, h + 2.35, 0))
-	_block(TOWER.x, TOWER.z, 3.1, 3.1, 0.0)
+			MeshKit.rod(self, tower + Vector3(x * 1.5, 0, z * 1.5), tower + Vector3(x * 1.15, h + 2.3, z * 1.15), 0.09, wood)
+		MeshKit.rod(self, tower + Vector3(x * 1.45, 0.4, -1.45), tower + Vector3(x * 1.2, h, 1.2), 0.05, wood)
+		MeshKit.rod(self, tower + Vector3(-1.45, 0.4, x * 1.45), tower + Vector3(1.2, h, x * 1.2), 0.05, wood)
+		MeshKit.box(self, Vector3(0.06, 0.95, 2.4), wood, tower + Vector3(x * 1.2, h + 0.5, 0))
+		MeshKit.box(self, Vector3(2.4, 0.95, 0.06), wood, tower + Vector3(0, h + 0.5, x * 1.2))
+	MeshKit.box(self, Vector3(2.6, 0.12, 2.6), wood, tower + Vector3(0, h, 0))
+	MeshKit.box(self, Vector3(3.1, 0.12, 3.1), MeshKit.worn_metal(Color(0.16, 0.17, 0.14), 0.8, 0.2), tower + Vector3(0, h + 2.35, 0))
+	_block(tower.x, tower.z, 3.1, 3.1, 0.0)
 	_lamp = Node3D.new()
-	_lamp.position = TOWER + Vector3(0, h + 1.25, 0)
+	_lamp.position = tower + Vector3(0, h + 1.25, 0)
 	add_child(_lamp)
 	MeshKit.cylinder(_lamp, 0.30, 0.22, 0.5, MeshKit.worn_metal(Color(0.15, 0.15, 0.14), 0.5, 0.6), Vector3(0, 0, -1.1), Vector3(-90, 0, 0))
 	MeshKit.cylinder(_lamp, 0.27, 0.27, 0.02, MeshKit.glow_mat(Color(1.0, 0.95, 0.82), 10.0), Vector3(0, 0, -1.36), Vector3(-90, 0, 0))
@@ -260,22 +288,23 @@ func _build_tower() -> void:
 func _build_cover() -> void:
 	var stone := MeshKit.worn_metal(Color(0.27, 0.27, 0.25), 1.0, 0.0, 0.5)
 	var hay := MeshKit.fabric(Color(0.42, 0.35, 0.18), 1.2)
+	var hay_share := 4 if TerrainMath.coast.w < 0.5 else 1000
 	# Noutopaikan reunoilla on neljä himmeää vihreää valotikkua
 	for q in [Vector2(-14, -14), Vector2(14, -14), Vector2(14, 14), Vector2(-14, 14)]:
-		var y := TerrainMath.ground(PICKUP.x + q.x, PICKUP.z + q.y) - position.y
-		MeshKit.capsule(self, 0.035, 0.30, MeshKit.glow_mat(Color(0.25, 1.0, 0.35), 5.0), PICKUP - Vector3(CENTER.x, 0, CENTER.z) + Vector3(q.x, y + 0.18, q.y))
+		var y := TerrainMath.ground(pickup.x + q.x, pickup.z + q.y) - position.y
+		MeshKit.capsule(self, 0.035, 0.30, MeshKit.glow_mat(Color(0.25, 1.0, 0.35), 5.0), pickup - Vector3(center.x, 0, center.z) + Vector3(q.x, y + 0.18, q.y))
 	var spots: Array[Vector2] = []
 	for n in 400:
 		if spots.size() >= 46: break
 		var p := Vector2(_rng.randf_range(30, 225), _rng.randf_range(-185, 75))
-		var c := p - Vector2(CENTER.x, CENTER.z)
-		if absf(c.x) < 39.0 and absf(c.y) < 33.0: continue
-		if p.distance_to(Vector2(PICKUP.x, PICKUP.z)) < 24.0 or p.length() < 45.0: continue
+		var c := p - Vector2(center.x, center.z)
+		if absf(c.x) < clear_half.x and absf(c.y) < clear_half.y: continue
+		if p.distance_to(Vector2(pickup.x, pickup.z)) < 24.0 or p.length() < 45.0: continue
 		if spots.any(func(q: Vector2) -> bool: return q.distance_to(p) < 11.0): continue
 		spots.append(p)
 		var y := TerrainMath.ground(p.x, p.y) - position.y
 		var at := Vector3(p.x - position.x, y, p.y - position.z)
-		if spots.size() % 4 == 0:
+		if spots.size() % hay_share == 0:
 			MeshKit.cylinder(self, 0.78, 0.78, 1.5, hay, at + Vector3(0, 0.72, 0), Vector3(0, 0, 90), 20)
 			_block(at.x, at.z, 1.5, 1.45, 1.4)
 			continue
@@ -318,14 +347,16 @@ func _add_guard(i: int) -> void:
 func step_light(t: float) -> void:
 	var a := deg_to_rad(205.0 + 80.0 * sin(t * 0.17))
 	var r := 34.0 + 13.0 * sin(t * 0.29 + 1.0)
-	spot = position + TOWER + Vector3(cos(a) * r, 0, -sin(a) * r)
+	spot = position + tower + Vector3(cos(a) * r, 0, -sin(a) * r)
 	spot.y = TerrainMath.ground(spot.x, spot.z)
 	_blink.visible = fmod(t, 1.6) < 0.8
 
 
 func view(dt: float) -> void:
-	_lamp.look_at(spot, Vector3.UP)
+	if _lamp: _lamp.look_at(spot, Vector3.UP)
 	for g in guards:
+		g.body.visible = not g.away
+		if g.away: continue
 		var b: Soldier = g.body
 		b.walk_speed = g.speed
 		b.animate_walk(dt)

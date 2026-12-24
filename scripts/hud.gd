@@ -267,11 +267,11 @@ func _draw_task_map(r: Rect2, t: GroundTask) -> void:
 		var box := Rect2(a, (e - a).max(Vector2(2, 2))).intersection(r)
 		if box.has_area(): draw_rect(box, Color(0.46, 0.47, 0.38) if b[1] > 0.1 else Color(0.32, 0.33, 0.27))
 	for g in t.base.guards:
-		if g.state == "maassa": continue
+		if g.state == "maassa" or g.away or not g.spotted: continue
 		var c: Vector2 = px.call(g.pos)
 		if not r.grow(-6).has_point(c): continue
 		var f := Vector2.from_angle(deg_to_rad(g.yaw) - PI * 0.5)
-		var far: float = minf(GroundTask.VIEW * (GroundTask.LOW_VIEW if t.crouched else 1.0) / span * r.size.x, 60.0)
+		var far: float = minf(t.base.sight_of(g) * (GroundTask.LOW_VIEW if t.crouched else 1.0) / span * r.size.x, 60.0)
 		draw_colored_polygon(PackedVector2Array([c, c + f.rotated(-0.7) * far, c + f * far * 1.1, c + f.rotated(0.7) * far]), Color(1.0, 0.45, 0.25, 0.22))
 		draw_circle(c, 5.0, RED if g.state == "jahti" else ORANGE)
 	var goal: Vector2 = px.call(t.goal())

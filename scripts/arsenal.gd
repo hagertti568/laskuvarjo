@@ -30,6 +30,8 @@ var _dust: MeshInstance3D
 var _dust_mat: StandardMaterial3D
 var _trail: MeshInstance3D
 var _rng := RandomNumberGenerator.new()
+var _beam := {}                 # pelaajan laser
+static var _ir: StandardMaterial3D
 static var _puff: StandardMaterial3D
 
 
@@ -165,6 +167,37 @@ func _show_shot(from: Vector3, to: Vector3, dust: bool, loud: bool) -> void:
 	_dust_mat.albedo_color.a = 0.55
 
 
+## Ryhmäläisen vaimennettu laukaus.
+func show_ally_shot(from: Vector3, to: Vector3) -> void:
+	_show_shot(from, to, false, false)
+
+
+## Infrapunalaser, jonka näkee vain pimeänäkölaitteella. owner = sanakirja, johon säde tallennetaan.
+func laser(owner: Dictionary, body: Soldier, base: Outpost, on: bool) -> void:
+	if not owner.has("beam"):
+		if _ir == null:
+			_ir = MeshKit.glow_mat(Color(0.55, 1.0, 0.65), 0.5)
+			_ir.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_ir.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			_ir.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_ir.albedo_color = Color(0.10, 0.18, 0.11)
+		owner.beam = MeshKit.cylinder(self, 0.0035, 0.0035, 1.0, _ir, Vector3.ZERO, Vector3.ZERO, 5)
+		owner.dot = MeshKit.sphere(self, 0.022, MeshKit.glow_mat(Color(0.7, 1.0, 0.8), 2.0), Vector3.ZERO)
+	var show := on and body.weapon != null and body.visible
+	owner.beam.visible = show
+	owner.dot.visible = show
+	if not show: return
+	var from := body.muzzle()
+	var dir := -body.weapon.global_basis.z.normalized()
+	var far := base.ray(from, dir, 90.0)
+	var hit := base.hit_guard(from, dir, far)
+	far = maxf(0.3, hit.get("distance", far) - 0.02)
+	MeshKit.place_rod(owner.beam, from, from + dir * far)
+	owner.dot.position = from + dir * far
+	owner.dot.visible = far < 89.0
+	owner.dot.scale = Vector3.ONE * clampf(far / 9.0, 0.5, 4.0)
+
+
 ## Laukaus vartijan aseesta.
 func show_enemy_shot(from: Vector3, to: Vector3) -> void:
 	_show_shot(from, to, false, true)
@@ -290,6 +323,7 @@ func _cloud() -> GPUParticles3D:
 # --- Kuva ------------------------------------------------------------------
 
 func view(dt: float) -> void:
+	laser(_beam, task.game.player, task.base, task.game._nvg and task.busy == "" and task.phase != GroundTask.Phase.HIDE and not scoped())
 	if _wait < item.get("rate", 1.0) - 0.05 or _flash.light_energy <= 0.0:
 		_flash.visible = false
 		_trail.visible = false

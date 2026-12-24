@@ -135,6 +135,11 @@ func follow(cam: Vector3, dt: float) -> void:
 		_strobes[i].visible = fmod(_time + i * 0.08, 1.2) < 0.18
 
 
+## Alue, jolla ei kasva ruohoa.
+func keep_bare(r: Rect2) -> void:
+	_grass_mat.set_shader_parameter("bare", Vector4(r.position.x, r.position.y, r.end.x, r.end.y))
+
+
 func clock() -> float:
 	return _time
 

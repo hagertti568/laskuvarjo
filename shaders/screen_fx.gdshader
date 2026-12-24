@@ -2,6 +2,7 @@ shader_type canvas_item;
 
 uniform sampler2D screen : hint_screen_texture, filter_linear_mipmap, repeat_disable;
 uniform float nvg = 0.0;
+uniform float tubes = 0.0;      // 1 = laitteen kaksi putkea rajaavat näkökentän
 uniform float blackout = 0.0;
 
 float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -19,7 +20,9 @@ void fragment() {
 		l += grain * (0.13 - 0.07 * clamp(l, 0.0, 1.0));
 		l += 0.10 * step(0.9992, h(cellp + floor(TIME * 24.0)));
 		c = mix(vec3(0.02, 0.10, 0.035), vec3(0.42, 1.0, 0.50), clamp(l, 0.0, 1.0)) * (0.10 + 0.95 * clamp(l, 0.0, 1.1));
-		c *= 1.0 - smoothstep(0.52, 0.86, r) * 0.9;
+		c *= 1.0 - smoothstep(0.52, 0.86, r) * 0.9 * (1.0 - tubes);
+		float edge = min(length(q - vec2(-0.17, 0.0)), length(q - vec2(0.17, 0.0)));
+		c *= mix(1.0, 1.0 - smoothstep(0.43, 0.475, edge) * 0.985, tubes) * (1.0 - tubes * 0.35 * smoothstep(0.25, 0.45, edge));
 	}
 	else {
 		c *= 1.0 - 0.30 * smoothstep(0.45, 1.05, r);
