@@ -43,6 +43,9 @@ RADIO = {
     "veneet": (SECOND, "Veneet näkyvissä. Kääntykää vastatuuleen."),
     "vene": (("suo_fi_lj_diphone", 0.93), "Näemme teidät. Vene on tulossa."),
     "vuori": (MASTER, "Tiukka laskeutumispaikka. Varokaa rinteitä."),
+    "kierre": (MASTER, "Punokset kiertyivät. Potki kierre auki."),
+    "suikale": (MASTER, "Päävarjo ei aukea. Katkaise päävarjo."),
+    "vara": (SECOND, "Varavarjo auki. Hyvin hoidettu."),
     "sivutuuli": (MASTER, "Kova sivutuuli. Varokaa laskeutumista."),
 }
 

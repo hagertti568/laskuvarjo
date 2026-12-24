@@ -10,6 +10,11 @@ const CANOPY_SINK := 4.2        ## Varjon vajoama ilman jarruja
 const BRAKE_SPEED := 6.0
 const BRAKE_SINK := 3.6
 const AAD_HEIGHT := 300.0       ## Varalaukaisin avaa varavarjon tässä korkeudessa maasta
+const STREAMER_FILL := 0.26      ## Avautumaton varjo täyttyy vain tähän asti
+const TWIST := TAU * 2.0        ## Punosten kierre vaaratilanteen alussa (rad)
+const ROLL_TIME := 1.05         ## Kierähdyksen kesto maassa (s)
+const HARD_SINK := 6.5          ## Tätä kovempaa ei enää pysy pystyssä
+const RUN_LIMIT := 9.5          ## Suurin vauhti (m/s), jonka ehtii juosta
 const SPIN_RATE := 6.4          ## Voltin ja rollauksen pyörimisnopeus (rad/s)
 
 enum Mode { FALL, CANOPY, DOWN }
@@ -51,6 +56,13 @@ class Jumper:
 	var spin_rate := Vector2.ZERO
 	var upright := false        ## Sivuvoltti alkoi pystyasennosta rampilta
 	var turns: Array[String] = []   ## Valmiit kierrokset järjestyksessä
+	var fault := ""             ## Vaaratilanne: "kierre" = punokset kiertyneet, "suikale" = varjo ei aukea
+	var trouble := ""           ## Hypyn aikana sattunut vaaratilanne, jää muistiin
+	var twist := 0.0            ## Punosten kierre (rad), + = hyppääjä on kiertynyt vasemmalle
+	var twist_dir := 1.0
+	var cut_at := -1.0          ## Hetki, jolloin päävarjo katkaistiin
+	var style := ""             ## Laskeutuminen: "seis", "juoksu", "kierahdys", "kaatuu", "vesi", "puu" tai "kuollut"
+	var ground_time := 0.0
 
 	func _init(p: Vector3, v: Vector3, h: float) -> void:
 		pos = p
@@ -101,16 +113,34 @@ static func gust_at(wind: Dictionary, t: float) -> Vector3:
 	return Vector3(sin(t * 0.83) + 0.6 * sin(t * 2.1 + 1.0), 0.40 * sin(t * 1.37 + 2.0) + 0.25 * sin(t * 3.1), sin(t * 0.71 + 4.0) + 0.6 * sin(t * 1.9)) * g * 0.7
 
 
-static func deploy(j: Jumper, reserve := false) -> bool:
+static func deploy(j: Jumper, reserve := false, fault := "") -> bool:
 	if j.mode != Mode.FALL:
 		return false
 	j.mode = Mode.CANOPY
 	j.inflate = 0.0
-	j.open_alt = j.pos.y
-	j.reserve = reserve
+	if j.open_alt < 0.0: j.open_alt = j.pos.y
+	j.reserve = reserve or j.cut_at >= 0.0
+	j.fault = "" if j.reserve else fault
+	if j.fault != "": j.trouble = j.fault
+	j.twist = 0.0
+	j.twist_dir = 1.0 if j.turn >= 0.0 else -1.0
 	j.spin = Vector2.ZERO
 	j.spin_rate = Vector2.ZERO
 	j.pose = Pose.BELLY
+	return true
+
+
+## Päävarjon katkaisu vaaratilanteessa. Sen jälkeen avataan varavarjo.
+static func cut_away(j: Jumper) -> bool:
+	if j.mode != Mode.CANOPY or j.fault == "" or j.reserve:
+		return false
+	j.mode = Mode.FALL
+	j.cut_at = j.time
+	j.fault = ""
+	j.inflate = 0.0
+	j.twist = 0.0
+	j.turn = 0.0
+	j.track = 0.0
 	return true
 
 
@@ -196,7 +226,9 @@ static func step(j: Jumper, c: Controls, wind: Dictionary, dt: float) -> void:
 	match j.mode:
 		Mode.FALL: _step_fall(j, c, w, rho, dt)
 		Mode.CANOPY: _step_canopy(j, c, w, rho, dt)
-		Mode.DOWN: return
+		Mode.DOWN:
+			_step_ground(j, c, dt)
+			return
 	j.pos += j.vel * dt
 
 
@@ -223,18 +255,23 @@ static func _step_fall(j: Jumper, c: Controls, w: Vector3, rho: float, dt: float
 
 static func _step_canopy(j: Jumper, c: Controls, w: Vector3, rho: float, dt: float) -> void:
 	var thin := 1.0 / sqrt(rho)
+	if j.fault == "suikale":
+		# Kangas ei täyty: vauhti jää kovaksi ja hyppääjä pyörii varjon alla.
+		j.inflate = minf(STREAMER_FILL, j.inflate + dt / 5.0)
+		var part := j.inflate / STREAMER_FILL
+		_fall_under(j, w, lerpf(FALL_SPEED, 36.0, part), rho, dt)
+		j.heading = fposmod(j.heading + 95.0 * part * dt, 360.0)
+		return
 	if j.inflate < 1.0:
+		if j.fault == "kierre": j.twist = j.twist_dir * TWIST * smoothstep(0.25, 1.0, j.inflate)
 		# Avautuminen: jarrutus kasvaa kankaan täyttyessä.
 		j.inflate = minf(1.0, j.inflate + dt / (1.8 if j.reserve else 3.0))
 		var vt := FALL_SPEED * pow(1.0 - j.inflate, 2.0) + 7.0
-		var k := G / (vt * vt) * rho
-		var rel := j.vel - w
-		var sp := rel.length()
-		rel = (rel + Vector3.DOWN * G * dt) / (1.0 + k * sp * dt)
-		j.vel = w + rel
-		j.air = maxf(0.0, rel.dot(heading_vec(j.heading)))
-		j.sink = -j.vel.y
+		_fall_under(j, w, vt, rho, dt)
 		j.turn *= 1.0 - minf(1.0, dt * 2.0)
+		return
+	if j.fault == "kierre":
+		_step_twist(j, c, w, thin, dt)
 		return
 	var brake := clampf(c.brake, 0.0, 1.0)
 	var front := clampf(c.fwd, 0.0, 1.0) * (1.0 - brake)
@@ -254,6 +291,76 @@ static func _step_canopy(j: Jumper, c: Controls, w: Vector3, rho: float, dt: flo
 	j.air += (u_target - j.air) * minf(1.0, dt / 2.2)
 	j.sink += (maxf(0.2, w_target - surplus) - j.sink) * minf(1.0, dt * 3.5)
 	j.vel = w + heading_vec(j.heading) * j.air + Vector3.DOWN * j.sink
+
+
+## Putoaminen osittain auenneen varjon alla, vt = rajanopeus.
+static func _fall_under(j: Jumper, w: Vector3, vt: float, rho: float, dt: float) -> void:
+	var k := G / (vt * vt) * rho
+	var rel := j.vel - w
+	rel = (rel + Vector3.DOWN * G * dt) / (1.0 + k * rel.length() * dt)
+	j.vel = w + rel
+	j.air = maxf(0.0, rel.dot(heading_vec(j.heading)))
+	j.sink = -j.vel.y
+
+
+## Kiertyneet punokset: jarrut eivät toimi ja varjo kaartaa. Kierre aukeaa potkimalla kiertymistä vastaan.
+static func _step_twist(j: Jumper, c: Controls, w: Vector3, thin: float, dt: float) -> void:
+	var kick := c.turn * j.twist_dir
+	var speed := 0.35 + (2.3 * kick if kick > 0.0 else 0.8 * kick)
+	j.twist = j.twist_dir * clampf(absf(j.twist) - speed * dt, 0.0, TWIST * 1.4)
+	j.brake = 0.0
+	j.brake_l = 0.0
+	j.brake_r = 0.0
+	j.turn = 0.0
+	j.bank += (j.twist_dir * 0.22 - j.bank) * minf(1.0, dt * 1.5)
+	j.heading = fposmod(j.heading + j.twist_dir * 16.0 * dt, 360.0)
+	j.air += (9.0 * thin - j.air) * minf(1.0, dt / 1.5)
+	j.sink += (7.4 * thin - j.sink) * minf(1.0, dt * 1.5)
+	j.vel = w + heading_vec(j.heading) * j.air + Vector3.DOWN * j.sink
+	if j.twist == 0.0: j.fault = ""
+
+
+## Valitsee, miten hyppääjä tulee maahan. roll = pelaaja pyysi kierähdystä.
+static func touch_down(j: Jumper, surface: String, roll := false) -> void:
+	var sink := -j.vel.y
+	var speed := Vector2(j.vel.x, j.vel.z).length()
+	j.mode = Mode.DOWN
+	j.ground_time = 0.0
+	j.vel.y = 0.0
+	j.fault = ""
+	if sink > (22.0 if surface in ["puu", "vesi"] else 16.0): j.style = "kuollut"
+	elif surface in ["puu", "vesi"]: j.style = surface
+	elif roll: j.style = "kierahdys"
+	elif surface == "rinne" or sink > HARD_SINK or speed > RUN_LIMIT: j.style = "kaatuu"
+	else: j.style = "juoksu" if speed > 1.6 else "seis"
+	if j.style in ["puu", "vesi"]: j.vel = Vector3.ZERO
+
+
+## Maassa: vauhti juostaan pois tai se loppuu kierähdykseen. Korkeuden asettaa kutsuja.
+static func _step_ground(j: Jumper, c: Controls, dt: float) -> void:
+	j.ground_time += dt
+	var speed := j.vel.length()
+	var stop := 6.5
+	if j.style == "juoksu": stop = 1.6 + speed * 0.45 - 1.2 * maxf(0.0, c.fwd) + 2.5 * maxf(0.0, -c.fwd)
+	elif j.style == "kierahdys": stop = 1.5 + speed * 1.1
+	speed = maxf(0.0, speed - stop * dt)
+	if speed <= 0.0:
+		j.vel = Vector3.ZERO
+		return
+	var way := heading_of(j.vel)
+	if j.style == "juoksu":
+		way += c.turn * 50.0 * dt
+		# Juostessa käännytään menosuuntaan, paitsi jos tuuli työntää takaperin.
+		var off := angle_diff(way, j.heading)
+		if absf(off) < 100.0: j.heading = fposmod(j.heading + off * minf(1.0, dt * 5.0), 360.0)
+	j.vel = heading_vec(way) * speed
+	j.pos += j.vel * dt
+
+
+## Kierähdyksen vaihe 0..1. Kaatuessa kierähdys jää kesken, ja hyppääjä nousee hitaammin.
+static func roll_phase(j: Jumper) -> float:
+	if j.mode != Mode.DOWN or not j.style in ["kierahdys", "kaatuu"]: return 0.0
+	return clampf(j.ground_time / (ROLL_TIME if j.style == "kierahdys" else ROLL_TIME * 1.25), 0.0, 1.0)
 
 
 ## Arvio, minne varjolla ehtii: x ja z = keskikohta tuulen jälkeen, y = liitosäde.
@@ -307,6 +414,9 @@ static func score(r: Dictionary) -> Dictionary:
 		return {accuracy = 0, landing = 0, stealth = 0, opening = 0, total = 0}
 	var accuracy := roundi(500.0 * pow(clampf(1.0 - (r.dist - 8.0) / 600.0, 0.0, 1.0), 1.6))
 	var soft := clampf(1.0 - (r.sink - 1.8) / 6.0, 0.0, 1.0) * clampf(1.25 - r.hspeed / 28.0, 0.0, 1.0)
+	match r.get("style", ""):
+		"kierahdys": soft = maxf(soft, clampf(1.35 - r.sink / 12.0, 0.0, 0.8))
+		"kaatuu": soft *= 0.4
 	var landing := roundi((200.0 if r.surface == r.get("goal", "maa") else 60.0) * soft)
 	var stealth := roundi(200.0 * (1.0 - clampf(r.detected, 0.0, 1.0)))
 	var off := 0.0
@@ -314,6 +424,7 @@ static func score(r: Dictionary) -> Dictionary:
 		off = (r.window[0] - r.open_agl) / 500.0
 	elif r.open_agl > r.window[1]:
 		off = (r.open_agl - r.window[1]) / 1500.0
-	var opening := 0 if r.reserve else roundi(100.0 * clampf(1.0 - off, 0.0, 1.0))
+	# Oikein hoidettu vaaratilanne antaa avauksesta täydet pisteet
+	var opening := (100 if r.get("handled", false) else 0) if r.reserve else roundi(100.0 * clampf(1.0 - off, 0.0, 1.0))
 	return {accuracy = accuracy, landing = landing, stealth = stealth, opening = opening,
 			total = accuracy + landing + stealth + opening}

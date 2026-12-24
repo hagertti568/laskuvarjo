@@ -339,6 +339,20 @@ func hold_toggles(left: float, right: float, k: float) -> void:
 		MeshKit.place_rod(_toggle_lines[i], grip_point, TOGGLE_RING * Vector3(s, 1, 1))
 
 
+## Kiertyneiden punosten alla: kädet levittävät kantohihnoja ja jalat potkivat kierrettä auki.
+func untwist(t: float, effort: float, k: float) -> void:
+	for i in 2:
+		var beat := sin(t * 5.5 + i * PI) * effort
+		_sway[i] = Vector2(0.55 * beat + 0.15 * effort, -0.75 * maxf(0.0, -beat))
+	pose("canopy", k)
+	_sway = [Vector2.ZERO, Vector2.ZERO]
+	show_toggles(false)
+	for i in 2:
+		var s := -1.0 if i == 0 else 1.0
+		_reach(i, Vector3(s * 0.17, 0.92, -0.05), Vector3(s, -0.6, -0.3), k)
+		_grip(i, 1.0, k)
+
+
 ## Vapaapudotus: kädet pään sivuilla ilmavirtaa vasten, liu'ussa taakse lantiolle.
 ## Vapaapudotus vatsallaan: hyppääjä hakee tasapainoa, joten kädet ja jalat eivät ole symmetrisesti.
 func free_fall(track: float, turn: float, k: float) -> void:

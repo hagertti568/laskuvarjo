@@ -12,7 +12,26 @@ uniform sampler2D stain : repeat_enable, filter_linear_mipmap;
 varying float inside;
 
 void vertex() {
-	VERTEX = canopy_shape(VERTEX, UV, UV2.x, TIME);
+	float up = step(0.0, NORMAL.y);
+	VERTEX = canopy_shape(VERTEX, UV, UV2.x, up, TIME);
+	float changed = max(streamer, ground > 0.0 ? canopy_fallen(UV) : 0.0);
+	if (changed > 0.0) {
+		// Uusi pinta on eri suunnassa kuin mallin, joten normaali lasketaan uudestaan.
+		vec2 e = vec2(0.004, 0.012);
+		vec3 du;
+		vec3 dv;
+		if (ground > 0.0) {
+			du = canopy_lying(UV + vec2(e.x, 0.0), up, TIME) - canopy_lying(UV - vec2(e.x, 0.0), up, TIME);
+			dv = canopy_lying(UV + vec2(0.0, e.y), up, TIME) - canopy_lying(UV - vec2(0.0, e.y), up, TIME);
+		} else {
+			du = canopy_rag(UV + vec2(e.x, 0.0), TIME) - canopy_rag(UV - vec2(e.x, 0.0), TIME);
+			dv = canopy_rag(UV + vec2(0.0, e.y), TIME) - canopy_rag(UV - vec2(0.0, e.y), TIME);
+		}
+		vec3 n = normalize(cross(dv, du)) * (up * 2.0 - 1.0);
+		NORMAL = normalize(mix(NORMAL, n, changed));
+		TANGENT = normalize(mix(TANGENT, normalize(du), changed));
+		BINORMAL = normalize(cross(NORMAL, TANGENT));
+	}
 	inside = UV2.y;
 }
 

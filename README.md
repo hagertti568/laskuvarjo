@@ -33,6 +33,8 @@ Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 1
 | Välilyönti | Hyppy rampilta, varjon avaus, loppuveto ennen maata |
 | F + W tai S | Voltti eteen tai taakse, rampilta tai vapaapudotuksessa. Pohjassa pyörii niin kauan kuin haluat |
 | F + A tai D | Rollaus vasemmalle tai oikealle. Voltin ja rollauksen voi yhdistää |
+| C | Viallisen päävarjon katkaisu. Sen jälkeen välilyönti avaa varavarjon |
+| F pohjassa maahan tullessa | Kierähdys |
 | 1, 2, 3, 4 | Asento: vatsallaan, selällään, pää alaspäin, istuen |
 | Hiiri | Kameran kääntö |
 | V | Ensimmäinen tai kolmas persoona |
@@ -43,9 +45,18 @@ Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 1
 
 Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukovalikon kohdasta **Asetukset**. Samassa paikassa on grafiikan laatu: Kevyt, Normaali tai Hieno.
 
+## Vaaratilanteet ja laskeutuminen
+
+Tehtävissä päävarjo pettää joskus koulutushyppyä lukuun ottamatta. Vaaratilanteet saa pois asetuksista. Vapaassa hypyssä niitä voi harjoitella rivin **Varjo** valinnoilla.
+
+- **Punokset kiertyvät:** pidä ruudulla näkyvää näppäintä (A tai D) pohjassa, kunnes kierre aukeaa. Varjon voi myös katkaista.
+- **Varjo ei aukea:** katkaise päävarjo C-näppäimellä ja avaa varavarjo välilyönnillä. Varalaukaisin tekee saman 300 metrissä, jos et ehdi.
+
+Aloita loppuveto noin neljässä metrissä. Hyvän loppuvedon jälkeen hyppääjä juoksee vauhdin pois: W jatkaa juoksua ja S pysäyttää. Kovassa vauhdissa kierähdys (F) pelastaa laskun, muuten hyppääjä kaatuu.
+
 ## Vapaa hyppy ja sää
 
-Päävalikon **Vapaa hyppy** on hyppy ilman tehtävää ja pisteitä. Valitse korkeus (2 000, 4 000, 6 000 tai 9 000 m), kuljetuskone tai helikopteri, paikka, sää ja vuorokaudenaika. Säät ovat selkeä, pilvinen, sivutuuli, lumisade ja ukkonen.
+Päävalikon **Vapaa hyppy** on hyppy ilman tehtävää ja pisteitä. Valitse korkeus (2 000, 4 000, 6 000 tai 9 000 m), kuljetuskone tai helikopteri, paikka, sää ja vuorokaudenaika. Lisäksi voit valita, aukeaako varjo normaalisti. Säät ovat selkeä, pilvinen, sivutuuli, lumisade ja ukkonen.
 
 Tehtäviin voi vaihtaa sään päävalikon oikean alakulman napista **Tehtävien sää**.
 

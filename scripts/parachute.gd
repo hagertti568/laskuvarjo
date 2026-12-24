@@ -10,6 +10,7 @@ const CELLS := 9
 var _mats: Array[ShaderMaterial] = []
 var _slider: Node3D
 var _pilot: Node3D
+var _risers: Node3D
 static var _wing: ArrayMesh
 static var _lines: ArrayMesh
 
@@ -26,16 +27,18 @@ func _ready() -> void:
 			m.set_shader_parameter("stain", TextureKit.grunge())
 		_mats.append(m)
 		var mi := MeshKit.add(self, _wing if i == 0 else _lines, m)
-		mi.extra_cull_margin = 3.0
+		mi.extra_cull_margin = 9.0
 		if i == 1: mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_add_slider()
 	_add_pilot_chute()
 	# Kantohihnat ja jarrupunan renkaat
+	_risers = Node3D.new()
+	add_child(_risers)
 	var web := MeshKit.mat(Color(0.20, 0.21, 0.15), 0.9)
 	var steel := MeshKit.mat(Color(0.45, 0.45, 0.43), 0.35, 0.8)
 	for s in [-1.0, 1.0]:
 		for z in [-0.075, 0.055]:
-			var strap := MeshKit.box(self, Vector3(0.034, 0.56, 0.006), web, Vector3.ZERO)
+			var strap := MeshKit.box(_risers, Vector3(0.034, 0.56, 0.006), web, Vector3.ZERO)
 			var a := Vector3(s * 0.135, 0.0, -0.02)
 			var b := Vector3(s * 0.20, 0.56, z)
 			var up := (b - a).normalized()
@@ -44,19 +47,52 @@ func _ready() -> void:
 		var ring := TorusMesh.new()
 		ring.inner_radius = 0.012
 		ring.outer_radius = 0.019
-		MeshKit.add(self, ring, steel, Vector3(s * 0.20, 0.51, 0.02), Vector3(0, 0, 90))
+		MeshKit.add(_risers, ring, steel, Vector3(s * 0.20, 0.51, 0.02), Vector3(0, 0, 90))
 
 
-func set_shape(inflate: float, left: float, right: float) -> void:
+## Varavarjo on vaaleaa kangasta, joten sen erottaa päävarjosta.
+func set_cloth(cloth: Color, glow: Color) -> void:
+	_mats[0].set_shader_parameter("cloth", cloth)
+	_mats[0].set_shader_parameter("glow", glow)
+
+
+## Lentävä varjo. twist = punosten kierre (rad), streamer = 1, kun kangas ei täyty.
+func set_shape(inflate: float, left: float, right: float, twist := 0.0, streamer := 0.0) -> void:
 	_pilot.visible = inflate > 0.55
+	_pilot.position = _surface(0.5, 0.55, true)
+	_risers.rotation = Vector3(0, twist, 0)
+	_slider.rotation = Vector3(0, twist, 0)
 	# Liuku valuu punoksia pitkin alas varjon täyttyessä
 	var down := smoothstep(0.15, 0.95, inflate)
-	_slider.position.y = lerpf(3.2, 0.80, down)
+	if absf(twist) > 0.5: down *= 0.3
+	_slider.position = Vector3(0, lerpf(3.2, 0.80, down), 0.02)
 	_slider.scale = Vector3(lerpf(0.75, 1.0, down), 1.0, lerpf(1.3, 1.0, down))
 	for m in _mats:
 		m.set_shader_parameter("inflate", inflate)
 		m.set_shader_parameter("brake_l", left)
 		m.set_shader_parameter("brake_r", right)
+		m.set_shader_parameter("twist", twist)
+		m.set_shader_parameter("streamer", streamer)
+		m.set_shader_parameter("ground", 0.0)
+
+
+## Varjo lysähtää maahan hyppääjän taakse, amount 0..1. Origon täytyy olla maan yläpuolella ja kierto vain pystyakselin ympäri.
+func collapse(amount: float) -> void:
+	var at := func(x: float, z: float) -> float:
+		var p := global_transform * Vector3(x, 0, z)
+		return TerrainMath.ground(p.x, p.z) - global_position.y
+	# Maa on lähes tasainen kankaan kokoisella alalla, joten taso riittää.
+	var near: float = at.call(0.0, 2.0)
+	var pz: float = (at.call(0.0, 7.0) - near) / 5.0
+	var px: float = (at.call(3.0, 5.0) - at.call(-3.0, 5.0)) / 6.0
+	var base := near - pz * 2.0
+	for m in _mats:
+		m.set_shader_parameter("ground", amount)
+		m.set_shader_parameter("floor_plane", Vector3(base, px, pz))
+	var k := smoothstep(0.0, 0.7, amount)
+	_risers.rotation = Vector3(1.9 * smoothstep(0.0, 0.6, amount), 0, 0)
+	_slider.position = Vector3(0, 0.80, 0.02).lerp(Vector3(0.15, base + pz * 1.7 + 0.05, 1.7), k)
+	_pilot.position = _surface(0.5, 0.55, true).lerp(Vector3(0.4, base + pz * 6.9 + 0.12, 6.9), k)
 
 
 ## Liuku: kangassuorakaide, jonka läpi punokset kulkevat.
@@ -180,7 +216,12 @@ static func _build_lines() -> ArrayMesh:
 			var knot := Vector3(side * 0.20, 0.55, (v - 0.4) * 0.22)
 			var ends := [_surface(u, pair[0], false), _surface(u, pair[1], false)]
 			var fork: Vector3 = knot.lerp((ends[0] + ends[1]) * 0.5, 0.76)
-			var parts := [[knot, 0.0, v], [fork, 0.76, v]]
+			# Pitkä osuus jaetaan pätkiin, jotta punos voi kiertyä ja roikkua
+			var parts := []
+			for i2 in 10:
+				for e in 2:
+					var t := (i2 + e) / 10.0
+					parts.append([knot.lerp(fork, t), 0.76 * t, v])
 			for e in 2: parts.append_array([[fork, 0.76, v], [ends[e], 1.0, pair[e]]])
 			for p in parts:
 				st.set_uv(Vector2(u, p[2]))

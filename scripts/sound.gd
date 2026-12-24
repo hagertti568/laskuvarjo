@@ -17,6 +17,8 @@ const RADIO := {
 	vedessa_2 = "Kakkonen vedessä. Kaikki kunnossa.", vedessa_3 = "Kolmonen vedessä.",
 	veneet = "Kakkonen: Veneet näkyvissä. Kääntykää vastatuuleen.", vene = "Pelastusvene: Näemme teidät. Vene on tulossa.",
 	vuori = "Hyppymestari: Tiukka laskeutumispaikka. Varokaa rinteitä.",
+	kierre = "Hyppymestari: Punokset kiertyivät. Potki kierre auki.", suikale = "Hyppymestari: Päävarjo ei aukea. Katkaise päävarjo.",
+	vara = "Kakkonen: Varavarjo auki. Hyvin hoidettu.",
 	sivutuuli = "Hyppymestari: Kova sivutuuli. Varokaa laskeutumista.",
 }
 
@@ -66,6 +68,9 @@ func _ready() -> void:
 	_shot("beep", _tone(0.6, func(t: float) -> float: return sin(t * TAU * 2650.0) * 0.4 * float(fmod(t, 0.2) < 0.11)))
 	_shot("tick", _tone(0.05, func(t: float) -> float: return sin(t * TAU * 900.0) * 0.3 * (1.0 - t / 0.05)))
 	_shot("open", _burst(1.1, 0.30, 3.0, 0.9))
+	_shot("cut", _burst(0.35, 0.60, 12.0, 1.2))
+	_shot("flap", _burst(1.6, 0.18, 1.6, 1.0))
+	_shot("collapse", _burst(1.5, 0.12, 2.4, 0.5))
 	_shot("thud", _burst(0.5, 0.05, 9.0, 1.6))
 	_shot("splash", _burst(1.3, 0.45, 3.2, 1.4))
 
@@ -111,6 +116,12 @@ func set_mood(music: float, breath: float, rain: float, breath_rate := 1.0) -> v
 ## Lisää viestin radioon. Viestit soivat vuorotellen.
 func radio(id: String) -> void:
 	if _queue.size() < 4 and not _queue.has(id): _queue.append(id)
+
+
+## Kiireellinen viesti keskeyttää muun radioliikenteen.
+func urgent(id: String) -> void:
+	_queue.assign([id])
+	_radio.stop()
 
 
 func clear_radio() -> void:

@@ -1,5 +1,5 @@
 class_name FreeJump
-## Vapaa hyppy: pelaaja valitsee korkeuden, paikan, sään ja ajan. Ei tehtävää eikä pisteitä.
+## Vapaa hyppy: pelaaja valitsee korkeuden, paikan, sään, ajan ja varjon toiminnan. Ei tehtävää eikä pisteitä.
 
 const INDEX := -1               ## Vapaan hypyn numero tehtävälistan rinnalla
 const SECTION := "vapaa"
@@ -12,16 +12,17 @@ const PLACES := [
 	{id = "meri", name = "Meri"},
 	{id = "vuoristo", name = "Vuoristo"},
 ]
+const GEARS := [{id = "varma", name = "Aukeaa"}, {id = "kierre", name = "Kiertyy"}, {id = "suikale", name = "Ei aukea"}, {id = "yllatys", name = "Yllätys"}]
 const CRAFTS := [{id = "lentokone", name = "Kuljetuskone"}, {id = "helikopteri", name = "Helikopteri"}]
 
 ## Valikon rivit: [avain, otsikko, vaihtoehdot]
-const ROWS := [["craft", "Kone", CRAFTS], ["alt", "Korkeus", HEIGHTS], ["place", "Paikka", PLACES], ["weather", "Sää", Weather.LIST], ["time", "Aika", Weather.TIMES]]
-const DEFAULT := {craft = "lentokone", alt = "4000", place = "rannikko", weather = "selkea", time = "paiva"}
+const ROWS := [["craft", "Kone", CRAFTS], ["alt", "Korkeus", HEIGHTS], ["place", "Paikka", PLACES], ["weather", "Sää", Weather.LIST], ["time", "Aika", Weather.TIMES], ["gear", "Varjo", GEARS]]
+const DEFAULT := {craft = "lentokone", alt = "4000", place = "rannikko", weather = "selkea", time = "paiva", gear = "varma"}
 
 
 static func mission(o: Dictionary) -> Dictionary:
 	var m := {
-		id = "vapaa", craft = o.get("craft", ""), type = "Vapaa hyppy", name = "Oma hyppy", free = true,
+		id = "vapaa", gear = o.get("gear", "varma"), craft = o.get("craft", ""), type = "Vapaa hyppy", name = "Oma hyppy", free = true,
 		alt = float(o.alt), heading = 20.0, distance = 0.0, open_window = [800.0, 1600.0], open_call = 1200.0,
 		wind = {low = 3.0, high = 12.0, to = 60.0, veer = 25.0}, seed = Vector2(3.2, 11.7),
 		light = "day", snow = 0.0, cloud_alt = 2400.0, cover = 0.3, cloud_thick = 450.0, radars = [], radar_floor = 0.0,

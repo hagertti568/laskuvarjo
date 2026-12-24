@@ -163,7 +163,7 @@ func _draw_numbers(p: Vector2) -> void:
 	var ground_speed := Vector2(j.vel.x, j.vel.z).length()
 	var w := JumpPhysics.wind_at(game.mission.wind, j.pos.y)
 	var fast: bool = j.mode == JumpPhysics.Mode.CANOPY and game.agl < 60.0 and j.sink > 5.5
-	var rows := [["Vajoaa", "%d m/s" % -j.vel.y if -j.vel.y > 10 else "%.1f m/s" % maxf(0, -j.vel.y), RED if fast else SAND],
+	var rows := [["Vajoaa", "%d m/s" % -j.vel.y if -j.vel.y > 10 else "%.1f m/s" % absf(maxf(0.0, -j.vel.y)), RED if fast else SAND],
 			["Eteenpäin", "%d m/s" % ground_speed, SAND], ["Tuuli", "%d m/s" % w.length(), SAND]]
 	draw_rect(Rect2(p, Vector2(196, 122)), PANEL)
 	for i in 3:
@@ -244,6 +244,9 @@ func _draw_status() -> void:
 	if game.mission.radar_floor > 0.0 or not game.radars.is_empty():
 		var d: float = game.detected
 		_bar(Vector2(24, y), "Havaitseminen", d, RED if d > 0.5 or game.seen else ORANGE, "Havaittu" if d >= 1.0 else ("Tutka näkee" if game.seen else "Piilossa"))
+		y += 64
+	if game.state == game.State.AIR and game.jumper.fault == "kierre":
+		_bar(Vector2(24, y), "Punosten kierre", clampf(absf(game.jumper.twist) / JumpPhysics.TWIST, 0.0, 1.0), RED, "%.1f kierrosta" % (absf(game.jumper.twist) / TAU))
 	if game.warp > 1:
 		_text(Vector2(size.x - 32, 54), "Aika %d×" % game.warp, 28, ORANGE, bold, HORIZONTAL_ALIGNMENT_RIGHT)
 
@@ -263,5 +266,5 @@ func _draw_message() -> void:
 	var hint: String = game.hint()
 	if hint != "":
 		var w := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 44
-		draw_rect(Rect2(x - w * 0.5, size.y - 82, w, 44), PANEL)
+		draw_rect(Rect2(x - w * 0.5, size.y - 82, w, 44), Color(0.50, 0.08, 0.05, 0.92) if game.in_trouble() else PANEL)
 		_text(Vector2(x, size.y - 52), hint, 24, SAND, null, HORIZONTAL_ALIGNMENT_CENTER)

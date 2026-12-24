@@ -4,7 +4,7 @@ render_mode cull_disabled, shadows_disabled;
 #include "canopy_shape.gdshaderinc"
 
 void vertex() {
-	VERTEX = canopy_shape(VERTEX, UV, UV2.x, TIME);
+	VERTEX = canopy_shape(VERTEX, UV, UV2.x, 0.0, TIME);
 }
 
 void fragment() {

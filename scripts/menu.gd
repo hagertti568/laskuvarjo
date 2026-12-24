@@ -10,6 +10,7 @@ signal settings_opened
 signal settings_closed
 signal volume_changed(id: String, value: float)
 signal quality_changed(level: int)
+signal hazards_changed(on: bool)
 signal volume_released(id: String)
 signal free_opened
 signal quit_pressed
@@ -24,11 +25,13 @@ C-130 Transport, hjmediastudios (CC BY)
 military_character_kit, Britdawgmasterfunk (CC0)
 Human box model, Galleon (CC0)"
 
+const LANDINGS := {seis = "pystyssä, ", juoksu = "juosten, ", kierahdys = "kierähdys, ", kaatuu = "kaatuen, "}
 const KEYS := [
 	["WASD / nuolet", "Kävely, asennon ja varjon ohjaus"],
 	["Välilyönti", "Hyppy rampilta, varjon avaus, loppuveto"],
 	["Shift", "Juoksu koneessa"],
-	["F + WASD", "Voltit ja rollaus, pohjassa pyörii"],
+	["F + WASD", "Voltit ja rollaus, maassa kierähdys"],
+	["C", "Viallisen päävarjon katkaisu"],
 	["1, 2, 3, 4", "Vatsa, selkä, pää alas, istuma"],
 	["Hiiri, V", "Kameran kääntö, ensimmäinen persoona"],
 	["O, N", "Happinaamari, pimeänäkölaite"],
@@ -266,7 +269,7 @@ func show_pause() -> void:
 
 
 ## Äänenvoimakkuudet. volumes: {all, ambient, effects, radio, music} välillä 0..1.
-func show_settings(volumes: Dictionary, quality := 1) -> void:
+func show_settings(volumes: Dictionary, quality := 1, hazards := true) -> void:
 	var box := _new_page(0.80)
 	_label(box, "ASETUKSET", 64, SAND, _stencil).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	for k in [["all", "Kaikki äänet"], ["ambient", "Kone ja tuuli"], ["effects", "Merkkiäänet ja tehosteet"], ["radio", "Radio"], ["music", "Musiikki"]]:
@@ -314,6 +317,9 @@ func show_settings(volumes: Dictionary, quality := 1) -> void:
 	_label(box, "Grafiikka", 26, SAND, _bold)
 	var levels := _choices(box, ["Kevyt", "Normaali", "Hieno"], quality, func(i: int) -> void: quality_changed.emit(i))
 	for i in levels.size(): levels[i].name = "quality%d" % i
+	_label(box, "Varjon vaaratilanteet tehtävissä", 26, SAND, _bold)
+	var on := _choices(box, ["Ei koskaan", "Joskus"], int(hazards), func(i: int) -> void: hazards_changed.emit(i == 1))
+	for i in on.size(): on[i].name = "hazard%d" % i
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 8
 	box.add_child(gap)
@@ -332,9 +338,9 @@ func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, r
 	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if not r.is_empty():
-		for k in [["Tarkkuus", "%d m maalista" % r.dist, s.get("accuracy", 0), 500], ["Laskeutuminen", "vajoama %.1f m/s" % r.sink, s.get("landing", 0), 200],
+		for k in [["Tarkkuus", "%d m maalista" % r.dist, s.get("accuracy", 0), 500], ["Laskeutuminen", LANDINGS.get(r.get("style", ""), "") + "vajoama %.1f m/s" % r.sink, s.get("landing", 0), 200],
 				["Näkymättömyys", "havaittu" if r.detected >= 1.0 else ("tutka näki hetken" if r.detected > 0.0 else "ei havaintoja"), s.get("stealth", 0), 200],
-				["Varjon avaus", "varavarjo" if r.reserve else "%d m maasta" % (roundi(r.open_agl / 10.0) * 10), s.get("opening", 0), 100]]:
+				["Varjon avaus", ("varavarjo, hyvin hoidettu" if r.get("handled", false) else "varavarjo") if r.reserve else "%d m maasta" % (roundi(r.open_agl / 10.0) * 10), s.get("opening", 0), 100]]:
 			if s.is_empty() and k[0] == "Näkymättömyys": continue
 			var row := HBoxContainer.new()
 			box.add_child(row)

@@ -71,10 +71,13 @@ func _play_all() -> void:
 	root.add_child(game)
 	await process_frame
 	game.set_process(false)
+	game.hazards = false
 	for i in MissionData.LIST.size():
 		_play(game, i)
 	_jump_with_flip(game)
 	_play_free(game)
+	_play_faults(game)
+	_landings()
 	# Avaamatta jättäminen: varalaukaisin pelastaa.
 	game.start(0)
 	_fly(game, false)
@@ -117,7 +120,7 @@ func _jump_with_flip(game: Node3D) -> void:
 func _play_free(game: Node3D) -> void:
 	var before: Dictionary = game.best.duplicate()
 	for k in Weather.LIST.size():
-		game.free_options = {alt = FreeJump.HEIGHTS[k % 4].id, craft = FreeJump.CRAFTS[k % 2].id, place = FreeJump.PLACES[k].id, weather = Weather.LIST[k].id, time = Weather.TIMES[k % 3].id}
+		game.free_options = {alt = FreeJump.HEIGHTS[k % 4].id, craft = FreeJump.CRAFTS[k % 2].id, place = FreeJump.PLACES[k].id, weather = Weather.LIST[k].id, time = Weather.TIMES[k % 3].id, gear = "varma"}
 		game.start(FreeJump.INDEX)
 		game.mask_on = true
 		_fly(game, true)
@@ -135,6 +138,52 @@ func _play_free(game: Node3D) -> void:
 	game.mission_weather = "ukkonen"
 	_play(game, 0)
 	game.mission_weather = ""
+
+
+## Vaaratilanteet: kierre aukeaa potkimalla, avautumaton varjo katkaistaan, ja varalaukaisin auttaa, jos pelaaja ei tee mitään.
+func _play_faults(game: Node3D) -> void:
+	for k in [["kierre", "potku"], ["kierre", "katkaisu"], ["suikale", "katkaisu"], ["suikale", ""]]:
+		game.free_options.gear = k[0]
+		game.start(FreeJump.INDEX)
+		game.skip_intro()
+		game.mask_on = true
+		var untwisted := 0.0
+		for n in 60000:
+			if not game.playing(): break
+			var c := Physics.Controls.new()
+			var j: RefCounted = game.jumper
+			if game.state == game.State.CABIN: game.press_action()
+			elif game.state == game.State.AIR:
+				if j.mode == Physics.Mode.FALL:
+					if j.cut_at < 0.0 and j.pos.y - TerrainMath.dz_height() < game.mission.open_call: game.press_action()
+					elif j.cut_at >= 0.0 and j.time - j.cut_at > 0.8: game.press_action()
+				elif j.fault != "" and game.in_trouble():
+					if k[1] == "katkaisu": game.press_cut()
+					elif k[1] == "potku":
+						c.turn = j.twist_dir
+						untwisted += 1.0 / 30.0
+				elif j.fault == "": c = Physics.canopy_pilot(j, Vector3.ZERO, game.mission.wind, game.agl)
+			game.advance(1.0 / 30.0, c)
+		var r: Dictionary = game.last_result
+		check(not r.is_empty() and not r.dead and r.trouble != "" and r.reserve == (k[1] != "potku") and r.handled == (k[1] != ""),
+				"vaaratilanne %s, %s: %.1f s, vajoama %.1f, %s" % [k[0], k[1] if k[1] != "" else "ei tehdä mitään", untwisted, r.sink, r.style])
+	game.free_options.gear = "varma"
+	var j := Physics.Jumper.new(Vector3(0, 900, 0), Vector3.ZERO, 0.0)
+	Physics.deploy(j)
+	check(not Physics.cut_away(j), "ehjää varjoa ei voi katkaista")
+
+
+## Laskeutumistavat vauhdin ja vajoaman mukaan.
+func _landings() -> void:
+	for k in [[1.0, 6.0, false, "juoksu"], [1.0, 0.5, false, "seis"], [4.2, 14.0, false, "kaatuu"], [7.5, 6.0, true, "kierahdys"], [20.0, 3.0, true, "kuollut"]]:
+		var j := Physics.Jumper.new(Vector3.ZERO, Vector3(0, -k[0], -k[1]), 0.0)
+		j.mode = Physics.Mode.CANOPY
+		Physics.touch_down(j, "maa", k[2])
+		var time := 0.0
+		while j.vel.length() > 0.0 and time < 20.0:
+			Physics.step(j, Physics.Controls.new(), {low = 0.0, high = 0.0, to = 0.0, veer = 0.0}, 1.0 / 30.0)
+			time += 1.0 / 30.0
+		check(j.style == k[3] and time < 5.0 and j.pos.z <= 0.0, "laskeutuminen %s: %.1f m, %.1f s" % [j.style, -j.pos.z, time])
 
 
 func _play(game: Node3D, i: int) -> void:

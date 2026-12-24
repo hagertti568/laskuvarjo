@@ -11,6 +11,7 @@ const RUN_SPEED := 4.8
 const TRICK_GRACE := 0.12
 const TRICK_FLOOR := 550.0      ## Tätä matalammalla ei enää trikkailla, jotta varjo ehtii auki
 const WARPS := [1, 2, 4, 8]
+const FAULT_CHANCE := 0.25     ## Vaaratilanteen todennäköisyys tehtävissä koulutushypyn jälkeen
 const O2_LIMIT := 4200.0       ## Tämän yläpuolella tarvitaan happea
 const O2_SECONDS := 1000.0
 
@@ -42,6 +43,13 @@ var aircraft: Aircraft          # käytössä oleva kone
 var _planes: Array[Aircraft] = []  # kuljetuskone ja helikopteri
 var player: Soldier
 var chute: Parachute
+var _reserve: Parachute
+var _lost_vel := Vector3.ZERO   # katkaistu päävarjo ajelehtii pois
+var hazards := true             # varjon vaaratilanteet tehtävissä
+var _luck := RandomNumberGenerator.new()
+var _fault_told := false
+var _aad := false               # varalaukaisin avasi varavarjon
+var _roll_ready := false        # F pohjassa: laskeudutaan kierähtäen
 var sound: Node
 var _team: Array[Dictionary] = []
 var _master: Soldier             # hyppymestari jää koneeseen
@@ -95,6 +103,9 @@ func _ready() -> void:
 	add_child(player)
 	chute = Parachute.new()
 	add_child(chute)
+	_reserve = Parachute.new()
+	add_child(_reserve)
+	_reserve.set_cloth(Color(0.66, 0.64, 0.56), Color(0.95, 0.92, 0.78))
 	for i in 3:
 		var s := Soldier.new()
 		add_child(s)
@@ -140,6 +151,7 @@ func _ready() -> void:
 		quality = q
 		_auto_quality = false
 		world.set_quality(q))
+	menu.hazards_changed.connect(func(on: bool) -> void: hazards = on)
 	menu.volume_released.connect(func(id: String) -> void:
 		if id == "radio": sound.radio("koossa")
 		elif id in ["all", "effects"]: sound.play("beep"))
@@ -152,11 +164,11 @@ func _ready() -> void:
 func _setup_input() -> void:
 	var keys := {
 		fwd = [KEY_W, KEY_UP], back = [KEY_S, KEY_DOWN], left = [KEY_A, KEY_LEFT], right = [KEY_D, KEY_RIGHT],
-		action = [KEY_SPACE], oxygen = [KEY_O], nvg = [KEY_N], time_warp = [KEY_T], pause = [KEY_ESCAPE, KEY_P],
+		action = [KEY_SPACE], oxygen = [KEY_O], nvg = [KEY_N], cut = [KEY_C], time_warp = [KEY_T], pause = [KEY_ESCAPE, KEY_P],
 		run = [KEY_SHIFT], trick = [KEY_F], pose1 = [KEY_1, KEY_KP_1], pose2 = [KEY_2, KEY_KP_2], pose3 = [KEY_3, KEY_KP_3], pose4 = [KEY_4, KEY_KP_4],
 		view = [KEY_V], mute = [KEY_M], fullscreen = [KEY_F11],
 	}
-	var pads := {action = JOY_BUTTON_A, run = JOY_BUTTON_LEFT_STICK, trick = JOY_BUTTON_LEFT_SHOULDER,
+	var pads := {action = JOY_BUTTON_A, cut = JOY_BUTTON_B, run = JOY_BUTTON_LEFT_STICK, trick = JOY_BUTTON_LEFT_SHOULDER,
 		pose1 = JOY_BUTTON_DPAD_DOWN, pose2 = JOY_BUTTON_DPAD_UP, pose3 = JOY_BUTTON_DPAD_LEFT, pose4 = JOY_BUTTON_DPAD_RIGHT, oxygen = JOY_BUTTON_X, nvg = JOY_BUTTON_Y, time_warp = JOY_BUTTON_RIGHT_SHOULDER, view = JOY_BUTTON_RIGHT_STICK, pause = JOY_BUTTON_START}
 	var axes := {fwd = [JOY_AXIS_LEFT_Y, -1.0], back = [JOY_AXIS_LEFT_Y, 1.0], left = [JOY_AXIS_LEFT_X, -1.0], right = [JOY_AXIS_LEFT_X, 1.0]}
 	for a in keys:
@@ -278,6 +290,10 @@ func start(i: int, intro := true) -> void:
 	player.visible = true
 	player.scale = Vector3.ONE
 	chute.visible = false
+	_reserve.visible = false
+	_fault_told = false
+	_aad = false
+	_roll_ready = false
 	for k in 3:
 		_team[k].merge({local = Vector3(Intro.TEAM_SEATS[k].x, 0, Intro.TEAM_SEATS[k].z), jumper = null, exit_at = 0.0, slot = k, landed = false}, true)
 		_team[k].body.visible = true
@@ -337,22 +353,35 @@ func hint() -> String:
 		return "O: pue happinaamari heti"
 	if state == State.CABIN:
 		return "Välilyönti: juokse ja hyppää   F: hyppää voltilla   WASD ja Shift: juokse itse"
+	if state == State.LANDED and jumper.style == "juoksu" and jumper.vel.length() > 1.5:
+		return "W: juokse pidempään   S: pysähdy"
 	if state != State.AIR:
 		return ""
 	var j := jumper
 	if j.mode == JumpPhysics.Mode.FALL:
+		if j.cut_at >= 0.0:
+			return "Välilyönti: avaa varavarjo!"
 		if _exit_view > 0.0:
 			return ""
 		if j.pos.y - TerrainMath.dz_height() < mission.open_window[1] or (mission.distance > 0.0 and _air_time > 3.0):
 			return "Välilyönti: avaa varjo"
 		return "F + W tai S: voltti   F + A tai D: rollaus   1–4: asento   WASD: ohjaa   T: nopeuta aikaa"
+	if j.fault == "suikale" and _fault_told:
+		return "Päävarjo ei aukea!   C: katkaise päävarjo"
+	if j.fault == "kierre" and _fault_told:
+		return "Punokset kiertyivät!   Pidä %s pohjassa ja potki kierre auki   C: katkaise päävarjo" % ("D" if j.twist_dir > 0.0 else "A")
 	if j.inflate < 1.0:
 		return "Varjo avautuu"
 	if j.stall > 1.8:
 		return "Varjo sakkaa! Päästä jarrut."
 	if agl < 90.0:
-		return "Käänny vastatuuleen. Paina välilyönti pohjaan 4 metrissä." if agl > 14.0 else "Loppuveto: välilyönti!"
+		return "Käänny vastatuuleen. Paina välilyönti pohjaan 4 metrissä." if agl > 14.0 else "Loppuveto: välilyönti!   F: kierähdä"
 	return "A ja D: ohjaa   S: jarruta   W: vajoa nopeammin   T: nopeuta aikaa   V: kuvakulma"
+
+
+## Varjossa on vika, jonka pelaaja voi vielä hoitaa.
+func in_trouble() -> bool:
+	return state == State.AIR and ((jumper.fault != "" and _fault_told) or (jumper.mode == JumpPhysics.Mode.FALL and jumper.cut_at >= 0.0))
 
 
 func _altitude() -> float:
@@ -389,6 +418,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		warp = WARPS[(WARPS.find(warp) + 1) % WARPS.size()]
 	elif e.is_action_pressed("action"):
 		press_action()
+	elif e.is_action_pressed("cut"):
+		press_cut()
 	elif e.is_action_pressed("trick"):
 		_trick_wait = TRICK_GRACE
 	else:
@@ -404,7 +435,7 @@ func _notification(what: int) -> void:
 
 func _open_settings() -> void:
 	sound.preview(true)
-	menu.show_settings(sound.volumes, quality)
+	menu.show_settings(sound.volumes, quality, hazards)
 
 
 func _close_settings() -> void:
@@ -413,6 +444,7 @@ func _close_settings() -> void:
 	var f := ConfigFile.new()
 	f.load(sound.SETTINGS_PATH)
 	if not _auto_quality: f.set_value("kuva", "laatu", quality)
+	f.set_value("peli", "vaaratilanteet", hazards)
 	f.save(sound.SETTINGS_PATH)
 	if state == State.MENU: menu.show_main(best, mission_weather)
 	else: menu.show_pause()
@@ -435,11 +467,21 @@ func press_action() -> void:
 		skip_intro()
 	elif state == State.CABIN:
 		_auto_run = true
+	elif state == State.LANDED and _landed_time > 2.5 and not _at_sea():
+		_debrief()
 	elif state == State.AIR and jumper.mode == JumpPhysics.Mode.FALL and _air_time > 1.6:
 		if JumpPhysics.steady(jumper): _open(false)
 		else:
 			_open_when_steady = true
 			jumper.pose = JumpPhysics.Pose.BELLY
+
+
+## Viallisen päävarjon katkaisu. Ehjää varjoa ei voi katkaista vahingossa.
+func press_cut() -> void:
+	if state != State.AIR or not JumpPhysics.cut_away(jumper): return
+	_lost_vel = JumpPhysics.wind_at(mission.wind, jumper.pos.y) + Vector3.DOWN * 9.0
+	sound.play("cut")
+	say("Päävarjo irti. Avaa varavarjo!", Color(1, 0.55, 0.2), 2.5)
 
 
 ## Voltti tai rollaus ohjauksen suuntaan. Ilman suuntaa etuvoltti.
@@ -544,7 +586,7 @@ func effective_warp() -> int:
 		if warp > 1 and margin < 500.0 and margin > 0.0: warp = 1
 		return mini(warp, 4)
 	if warp > 1 and agl < 350.0: warp = 1
-	return warp if jumper.inflate >= 1.0 else 1
+	return warp if jumper.inflate >= 1.0 and jumper.fault == "" else 1
 
 
 func _step(dt: float, c: JumpPhysics.Controls) -> void:
@@ -555,9 +597,11 @@ func _step(dt: float, c: JumpPhysics.Controls) -> void:
 		State.AIR: _step_air(dt, c)
 		State.LANDED:
 			_landed_time += dt
+			JumpPhysics.step(jumper, c, mission.wind, dt)
+			_keep_on_ground(jumper)
 			var floating: bool = _at_sea() and last_result.surface == "vesi" and not last_result.dead
 			if floating: world.send_boat(jumper.pos)
-			if _landed_time > (9.0 if floating else 3.5): _debrief()
+			if _landed_time > (9.0 if floating else 6.0): _debrief()
 	_step_team(dt)
 	_step_oxygen(dt)
 
@@ -655,11 +699,50 @@ func _exit_plane() -> void:
 
 
 func _open(reserve: bool) -> void:
-	if JumpPhysics.deploy(jumper, reserve):
+	if JumpPhysics.deploy(jumper, reserve, _pick_fault()):
 		_space_free = false
 		warp = 1
 		sound.play("open")
-		if reserve: say("Varalaukaisin avasi varavarjon", Color(1, 0.4, 0.25))
+		message_time = 0.0
+		if reserve:
+			_aad = true
+			say("Varalaukaisin avasi varavarjon", Color(1, 0.4, 0.25))
+		elif jumper.reserve:
+			say("Varavarjo aukeaa", Color(0.5, 1.0, 0.45))
+			_radio("vara")
+
+
+## Avautuuko varjo kunnolla: vapaassa hypyssä pelaaja valitsee, tehtävissä vika sattuu joskus.
+func _pick_fault() -> String:
+	var gear: String = mission.get("gear", "")
+	if gear in ["kierre", "suikale"]: return gear
+	var chance := 0.0
+	if gear == "yllatys": chance = 0.6
+	elif gear == "" and hazards and mission_index > 0: chance = FAULT_CHANCE
+	if _luck.randf() >= chance: return ""
+	return "kierre" if _luck.randf() < 0.6 else "suikale"
+
+
+## Kertoo viasta, kun sen näkee, ja varalaukaisin hoitaa avautumattoman varjon viime hetkellä.
+func _step_fault() -> void:
+	var j := jumper
+	if j.trouble == "" or j.mode != JumpPhysics.Mode.CANOPY or j.reserve: return
+	if not _fault_told and j.inflate > (0.7 if j.fault == "kierre" else 0.2):
+		_fault_told = true
+		sound.urgent(j.trouble)
+		sound.play("beep")
+		if j.trouble == "suikale": sound.play("flap")
+		say("Punokset kiertyivät!" if j.trouble == "kierre" else "Päävarjo ei aukea!", Color(1, 0.35, 0.22), 2.5)
+	if j.trouble == "kierre" and _fault_told and j.fault == "":
+		j.trouble = "kierre auki"
+		say("Kierre aukesi", Color(0.5, 1.0, 0.45), 2.0)
+	if j.fault == "suikale" and agl < JumpPhysics.AAD_HEIGHT:
+		press_cut()
+		_open(true)
+
+
+func _keep_on_ground(j: JumpPhysics.Jumper) -> void:
+	if j.style != "puu": j.pos.y = TerrainMath.ground(j.pos.x, j.pos.z) + Soldier.HIP
 
 
 func _step_air(dt: float, c: JumpPhysics.Controls) -> void:
@@ -667,6 +750,7 @@ func _step_air(dt: float, c: JumpPhysics.Controls) -> void:
 	_exit_view = maxf(0.0, _exit_view - dt)
 	trick_time = maxf(0.0, trick_time - dt)
 	if jumper.mode == JumpPhysics.Mode.FALL and agl < TRICK_FLOOR and _air_time > 1.0: jumper.pose = JumpPhysics.Pose.BELLY
+	_roll_ready = c.trick and jumper.mode == JumpPhysics.Mode.CANOPY
 	if (agl < TRICK_FLOOR and _air_time > 1.0) or _open_when_steady: c.trick = false
 	var turns := jumper.turns.size()
 	JumpPhysics.step(jumper, c, mission.wind, dt)
@@ -689,6 +773,7 @@ func _step_air(dt: float, c: JumpPhysics.Controls) -> void:
 	elif jumper.mode == JumpPhysics.Mode.CANOPY and not _goal_called and agl < 450.0:
 		_goal_called = true
 		_radio("sivutuuli" if mission.wind.low > 7.0 else ("veneet" if _at_sea() else "maali"))
+	_step_fault()
 	_step_radar(dt, dz_alt)
 	if agl < 9.0 and jumper.mode == JumpPhysics.Mode.CANOPY and TerrainMath.forest(p.x, p.z) > 0.6:
 		_land("puu")
@@ -742,16 +827,18 @@ func _land(surface: String) -> void:
 	warp = 1
 	var j := jumper
 	var sink := -j.vel.y
-	var dead := sink > (22.0 if surface in ["puu", "vesi"] else 16.0)
+	var hspeed := Vector2(j.vel.x, j.vel.z).length()
+	JumpPhysics.touch_down(j, surface, _roll_ready)
+	var dead := j.style == "kuollut"
 	last_result = {
-		dist = Vector2(j.pos.x, j.pos.z).length(), sink = sink, hspeed = Vector2(j.vel.x, j.vel.z).length(),
+		dist = Vector2(j.pos.x, j.pos.z).length(), sink = sink, hspeed = hspeed, style = j.style, trouble = j.trouble, handled = j.trouble != "" and not _aad,
 		surface = surface, goal = "vesi" if _at_sea() else "maa", reserve = j.reserve, detected = detected, dead = dead,
 		open_agl = maxf(0.0, j.open_alt - TerrainMath.dz_height()), window = mission.open_window,
 	}
 	last_score = {} if mission.get("free", false) else JumpPhysics.score(last_result)
-	if surface != "puu": j.pos.y = TerrainMath.ground(j.pos.x, j.pos.z) + Soldier.HIP
-	j.mode = JumpPhysics.Mode.DOWN
+	_keep_on_ground(j)
 	sound.play("splash" if surface == "vesi" else "thud")
+	if surface != "puu": sound.play("collapse")
 	if surface == "vesi":
 		world.splash(j.pos)
 		if _at_sea() and not dead: _radio("vene")
@@ -764,10 +851,12 @@ func _land(surface: String) -> void:
 		elif last_result.dist < 300.0: _landing_text = ["LÄHELLE VENEITÄ", "Pelastusvene hakee sinut nopeasti."]
 		else: _landing_text = ["KAUAS VENEISTÄ", "Pelastusveneellä kestää hetki löytää sinut."]
 	elif surface == "vesi": _landing_text = ["MEREEN" if mission.has("coast") else "JÄRVEEN", "Laskeuduit veteen. Pelastusliivi kantoi rantaan."]
-	elif sink > 6.5: _landing_text = ["KOVA LASKU", "Aloita loppuveto noin neljä metriä ennen maata."]
+	elif j.style == "kaatuu": _landing_text = ["KOVA LASKU", "Aloita loppuveto noin neljä metriä ennen maata, tai pidä F pohjassa ja kierähdä."]
 	elif last_result.dist < 25.0: _landing_text = ["SUORAAN MAALIIN", "Ryhmä kokoontuu maalimerkille."]
 	elif last_result.dist < 250.0: _landing_text = ["MAALIALUEELLA", "Hyvä hyppy. Ryhmä on koossa."]
 	else: _landing_text = ["OHI MAALISTA", "Edessä on vielä marssi maalialueelle."]
+	if j.trouble != "" and not dead:
+		_landing_text[1] += " Varalaukaisin pelasti sinut, kun päävarjo ei auennut." if _aad else (" Hoidit punosten kierteen." if not j.reserve else " Hoidit vaaratilanteen varavarjolla.")
 	say(("Vedessä" if surface == "vesi" else "Maassa") if not dead else "", Color(0.93, 0.9, 0.8), 2.0)
 
 
@@ -793,6 +882,7 @@ func _finish_without_landing(title: String, text: String) -> void:
 
 func _load_quality() -> void:
 	var f := ConfigFile.new()
+	if f.load(sound.SETTINGS_PATH) == OK: hazards = bool(f.get_value("peli", "vaaratilanteet", true))
 	if f.load(sound.SETTINGS_PATH) == OK and f.has_section_key("kuva", "laatu"):
 		quality = clampi(int(f.get_value("kuva", "laatu")), 0, 2)
 		_auto_quality = false
@@ -817,7 +907,10 @@ func _save_best() -> void:
 
 func _step_team(dt: float) -> void:
 	for t in _team:
-		if t.landed: continue
+		if t.landed:
+			JumpPhysics.step(t.jumper, JumpPhysics.Controls.new(), mission.wind, dt)
+			_keep_on_ground(t.jumper)
+			continue
 		if t.jumper == null:
 			_step_team_cabin(t, dt)
 		else:
@@ -869,8 +962,8 @@ func _step_team_air(t: Dictionary, dt: float) -> void:
 			if gap.length() < 900.0: j.pos += gap * (1.0 - exp(-dt * 0.25))
 	JumpPhysics.step(j, c, mission.wind, dt)
 	if g <= 0.0 and j.mode != JumpPhysics.Mode.DOWN:
-		j.pos.y = TerrainMath.ground(j.pos.x, j.pos.z) + Soldier.HIP
-		j.mode = JumpPhysics.Mode.DOWN
+		JumpPhysics.touch_down(j, _surface_at(j.pos), t.slot == 1)
+		_keep_on_ground(j)
 		t.landed = true
 		if t.slot < 2 and state == State.AIR: _radio(("vedessa_%d" if _at_sea() else "maassa_%d") % (t.slot + 2))
 
@@ -1003,7 +1096,8 @@ func _view_cabin(dt: float) -> void:
 func _view_air(dt: float) -> void:
 	var j := jumper
 	var spin := smoothstep(0.0, 1.0, j.turned)          # hyppy kasvot perään päin, sitten kääntö ilmavirtaan
-	_pose_jumper(player, chute, j, dt, spin)
+	_pose_jumper(player, _reserve if j.cut_at >= 0.0 else chute, j, dt, spin)
+	if j.cut_at >= 0.0: _view_lost_chute(dt)
 	_look_idle += dt
 	if _look_idle > 2.5 and j.mode != JumpPhysics.Mode.DOWN:
 		_look = _look.lerp(Vector2.ZERO, 1.0 - exp(-dt * 1.2))
@@ -1013,14 +1107,21 @@ func _view_air(dt: float) -> void:
 		return
 	var canopy := j.mode != JumpPhysics.Mode.FALL
 	var open := smoothstep(0.0, 1.0, j.inflate) if canopy else 0.0
+	if j.fault == "suikale": open = j.inflate / JumpPhysics.STREAMER_FILL
 	var target_heading := j.heading + _look.x
+	# Hyppääjä pyörii avautumattoman varjon alla, mutta kuva pysyy paikallaan. Maassa kuva kiertää katsomaan lysähtävää varjoa.
+	if j.fault == "suikale": target_heading = _cam_heading + _look.x * dt
+	elif j.mode == JumpPhysics.Mode.DOWN and not j.style in ["puu", "vesi"]: target_heading += 85.0 * smoothstep(0.0, 1.1, j.ground_time) + 40.0 * smoothstep(1.0, 4.5, j.ground_time)
 	_cam_heading += JumpPhysics.angle_diff(target_heading, _cam_heading) * (1.0 - exp(-dt * (5.0 if _look_idle > 0.4 else 14.0)))
 	var pitch := deg_to_rad(clampf(lerpf(-33.0, -13.0, open) + _look.y + 26.0 * (1.0 - smoothstep(2.6, 7.0, _air_time)) * (1.0 - open), -85.0, 40.0))
 	var h := deg_to_rad(_cam_heading)
 	var dir := Vector3(sin(h) * cos(pitch), sin(pitch), -cos(h) * cos(pitch))
 	var dist := lerpf(3.3, 15.5, open)
-	if state == State.LANDED or state == State.DEBRIEF: dist = lerpf(15.5, 6.5, smoothstep(0.0, 2.5, _landed_time))
+	if state == State.LANDED or state == State.DEBRIEF: dist = lerpf(15.5, 8.5, smoothstep(0.0, 1.0, _landed_time))
 	var focus := j.pos + Vector3.UP * lerpf(0.30, 3.0, open if state == State.AIR else 0.2)
+	# Maassa kuvaan mahtuu myös hyppääjän taakse laskeutuva varjo
+	if j.mode == JumpPhysics.Mode.DOWN and not j.style in ["puu", "vesi"]:
+		focus -= JumpPhysics.heading_vec(j.heading) * 2.2 * smoothstep(0.3, 1.6, j.ground_time)
 	var pos := focus - dir * dist
 	# Vapaapudotuksessa kamera on lähellä olan yläpuolella, jotta hyppääjä ei peitä maata
 	var beside := Vector3(cos(h), 0, sin(h)) * 0.75 * (1.0 - open)
@@ -1047,8 +1148,8 @@ func _view_first_person(dt: float, spin: float) -> void:
 	var fall := j.mode == JumpPhysics.Mode.FALL
 	var up := j.mode == JumpPhysics.Mode.CANOPY
 	var open := smoothstep(0.0, 1.0, j.inflate) if up else 0.0
-	var target := j.heading + 180.0 * (1.0 - spin) + _look.x
-	_cam_heading += JumpPhysics.angle_diff(target, _cam_heading) * (1.0 - exp(-dt * 14.0))
+	var target := j.heading - rad_to_deg(j.twist) + 180.0 * (1.0 - spin) + _look.x
+	_cam_heading += JumpPhysics.angle_diff(target, _cam_heading) * (1.0 - exp(-dt * (14.0 if j.fault == "" else 60.0)))
 	# Selällään katse nousee taivaalle, muissa asennoissa horisontti pysyy näkyvissä
 	var base := lerpf(-24.0, 30.0, j.pose_roll / PI * (1.0 - absf(j.pose_pitch) / (PI * 0.5))) * spin if fall else lerpf(-34.0 if up else -4.0, -5.0, open)
 	var pitch := clampf(base + _look.y * 1.5, -85.0, 80.0)
@@ -1056,6 +1157,8 @@ func _view_first_person(dt: float, spin: float) -> void:
 	cam.position = player.eye_position(0.10 * spin if fall else 0.17 * open) + shake
 	cam.basis = Basis(Vector3.UP, -deg_to_rad(_cam_heading)) * Basis(Vector3.RIGHT, deg_to_rad(pitch)) * Basis(Vector3.BACK, -j.bank * 0.55)
 	cam.basis *= JumpPhysics.eye_basis(j)
+	var roll := JumpPhysics.roll_phase(j)
+	if roll > 0.0 and roll < 1.0: cam.basis *= Basis(Vector3.RIGHT, -TAU * smoothstep(0.0, 1.0, roll))
 	cam.fov = lerpf(cam.fov, 80.0, 1.0 - exp(-dt * 4.0))
 
 
@@ -1067,6 +1170,7 @@ func _pose_jumper(body: Soldier, wing: Parachute, j: JumpPhysics.Jumper, dt: flo
 		body.basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, tilt + sin(j.time * 1.7) * 0.05) * Basis(Vector3.UP, sin(j.time * 1.1) * 0.05) * Basis(Vector3.BACK, 0.0)
 		body.basis = Basis(JumpPhysics.heading_vec(j.heading), j.bank) * body.basis
 		body.basis *= JumpPhysics.trick_basis(j)
+		if j.cut_at >= 0.0: body.basis = body.basis * Basis(Vector3.RIGHT, PI * 0.5 * smoothstep(0.9, 0.0, j.time - j.cut_at))
 		if absf(j.spin_rate.x) > 0.0 and absf(j.spin.x) < TAU * 0.80:
 			body.pose("tuck", 1.0 - exp(-dt * 11.0))
 		elif absf(j.spin_rate.y) > 0.0 and absf(j.spin.y) < TAU * 0.80:
@@ -1081,50 +1185,98 @@ func _pose_jumper(body: Soldier, wing: Parachute, j: JumpPhysics.Jumper, dt: flo
 		body.flutter(j.time, 1.0)
 		wing.visible = false
 	elif j.mode == JumpPhysics.Mode.CANOPY:
-		var o := smoothstep(0.0, 0.6, j.inflate)
+		var streamer := smoothstep(0.0, 1.0, j.inflate / JumpPhysics.STREAMER_FILL) if j.fault == "suikale" else 0.0
+		var o := maxf(smoothstep(0.0, 0.6, j.inflate), streamer)
 		var tilt := lerpf(-PI * 0.5, 0.0, o)
 		var b := Basis(Vector3.UP, yaw)
 		var roll := Basis(JumpPhysics.heading_vec(j.heading), j.bank)
 		var swing := sin(j.time * 1.6) * 0.03 + (1.0 - j.inflate) * 0.35 * sin(j.time * 5.0)
-		body.basis = roll * b * Basis(Vector3.RIGHT, tilt + swing)
-		body.pose("canopy", k, "brake", j.brake)
-		body.hold_toggles(j.brake_l, j.brake_r, 1.0)
+		body.basis = roll * Basis(Vector3.UP, yaw + j.twist) * Basis(Vector3.RIGHT, tilt + swing)
+		if j.fault != "":
+			body.untwist(j.time, 1.0 if streamer > 0.0 else smoothstep(0.6, 1.0, j.inflate), k)
+		else:
+			body.pose("canopy", k, "brake", j.brake)
+			body.hold_toggles(j.brake_l, j.brake_r, 1.0)
 		body.look(-j.turn * 0.35, -0.15)
 		wing.visible = true
 		wing.transform = Transform3D(roll * b * Basis(Vector3.RIGHT, (1.0 - o) * 0.9 + j.brake * 0.10), j.pos + body.basis * Vector3(0, 0.52, 0.04))
-		wing.set_shape(j.inflate, j.brake_l, j.brake_r)
+		wing.set_shape(j.inflate, j.brake_l, j.brake_r, j.twist, streamer)
 	else:
-		# Maassa: varjo laskeutuu hyppääjän taakse.
-		var t := j.inflate
-		j.inflate = maxf(0.0, j.inflate - dt * 0.55)
-		body.basis = Basis(Vector3.UP, yaw)
-		var in_tree: bool = body == player and last_result.get("surface", "") == "puu"
-		body.show_toggles(false)
-		if in_tree:
-			body.pose("canopy", k)
-		elif _is_water(j.pos):
-			# Kelluu pystyssä kädet levällään: vain hartiat ja pää näkyvät
-			var low := smoothstep(1.0, 0.7, t)
-			body.pose("fall", k)
-			body.basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -0.12 + 0.06 * sin(world.clock() * 1.4))
-			body.position = j.pos + Vector3.UP * (-Soldier.HIP - 0.38 * low + 0.05 * sin(world.clock() * 1.9 + j.pos.x))
-			wing.visible = t > 0.02
-			wing.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, (1.0 - t) * 1.45), j.pos + Vector3.UP * (0.45 * t - Soldier.HIP))
-			wing.set_shape(t, 1.0, 1.0)
-			return
-		elif t > 0.5:
-			body.pose("land", k)
-		else:
-			body.walk_speed = 0.0
-			body.animate_walk(dt)
-			body.look(0.0)
-		wing.visible = in_tree or t > 0.02
-		if not in_tree:
-			wing.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, (1.0 - t) * 1.45), j.pos + Vector3(0, 0.45 * t, 0))
-			wing.set_shape(t, 1.0, 1.0)
+		_pose_landed(body, wing, j, dt, yaw, k)
+		return
 	body.position = j.pos
-	if j.mode == JumpPhysics.Mode.DOWN and j.inflate < 0.95 and last_result.get("surface", "") != "puu":
-		body.position.y += body.hip_height() - Soldier.HIP
+
+
+## Maassa: hyppääjä juoksee, kierähtää tai kaatuu, ja varjo lysähtää hänen taakseen.
+func _pose_landed(body: Soldier, wing: Parachute, j: JumpPhysics.Jumper, dt: float, yaw: float, k: float) -> void:
+	var facing := Basis(Vector3.UP, yaw)
+	var fast := 1.0 - exp(-dt * 14.0)
+	j.inflate = maxf(0.0, j.inflate - dt * 0.40)
+	body.basis = facing
+	body.position = j.pos
+	body.show_toggles(false)
+	if j.style == "puu":
+		body.pose("canopy", k)
+		return
+	var shoulders := 0.45
+	match j.style:
+		"vesi":
+			# Kelluu pystyssä kädet levällään: vain hartiat ja pää näkyvät
+			var low := smoothstep(1.0, 0.7, j.inflate)
+			body.pose("fall", k)
+			body.basis = facing * Basis(Vector3.RIGHT, -0.12 + 0.06 * sin(world.clock() * 1.4))
+			body.position += Vector3.UP * (-Soldier.HIP - 0.38 * low + 0.05 * sin(world.clock() * 1.9 + j.pos.x))
+			shoulders = lerpf(0.45, 0.15 - Soldier.HIP, low)
+		"kuollut":
+			body.pose("fall", k)
+			body.basis = facing * Basis(Vector3.RIGHT, -PI * 0.5 * smoothstep(0.0, 0.35, j.ground_time))
+			body.position.y -= (Soldier.HIP - 0.24) * smoothstep(0.0, 0.3, j.ground_time)
+			shoulders = -0.55
+		"kierahdys", "kaatuu":
+			var p := JumpPhysics.roll_phase(j)
+			var tumble := j.style == "kaatuu"
+			var up_time := j.ground_time - JumpPhysics.ROLL_TIME * (1.25 if tumble else 1.0)
+			if p < 1.0:
+				# Kierähdys menee olan yli, joten akseli on hieman vinossa.
+				var turn := TAU * lerpf(p, smoothstep(0.0, 1.0, p), 0.5)
+				var axis := Vector3(1.0, 0.0, 0.45 * sin(p * PI)).normalized()
+				body.pose("tuck", fast)
+				body.basis = facing * Basis(axis, -turn)
+				var down := smoothstep(0.0, 0.22, p) * (1.0 - 0.25 * smoothstep(0.75, 1.0, p))
+				body.position.y += lerpf(0.0, 0.50 - 0.20 * smoothstep(0.42, 0.62, p) * smoothstep(1.0, 0.85, p) - Soldier.HIP, down)
+				shoulders = lerpf(0.45, -0.25, down)
+			else:
+				var crouch := smoothstep(1.6 if tumble else 0.45, 0.5 if tumble else 0.0, up_time)
+				if crouch > 0.5: body.pose("rise", fast)
+				else:
+					body.walk_speed = j.vel.length()
+					body.animate_walk(dt)
+				body.position.y += body.hip_height() - Soldier.HIP
+				shoulders = body.position.y - j.pos.y + 0.45
+			body.look(0.0)
+		_:
+			if j.ground_time < 0.18 or (j.style == "seis" and j.ground_time < 0.55):
+				body.pose("land", fast)
+			else:
+				body.walk_speed = j.vel.length()
+				body.animate_walk(dt)
+				body.look(0.0)
+			body.position.y += body.hip_height() - Soldier.HIP
+			shoulders = body.position.y - j.pos.y + 0.45
+	wing.visible = true
+	wing.transform = Transform3D(facing, j.pos + Vector3.UP * shoulders)
+	wing.set_shape(1.0, j.inflate, j.inflate)
+	wing.collapse(clampf((1.0 - j.inflate) * 1.15 - 0.15, 0.0, 1.0))
+
+
+## Katkaistu päävarjo jää ilmaan hyppääjän yläpuolelle ja ajelehtii tuulessa.
+func _view_lost_chute(dt: float) -> void:
+	var age := jumper.time - jumper.cut_at
+	chute.visible = age < 14.0
+	if not chute.visible: return
+	chute.position += _lost_vel * dt
+	chute.basis = chute.basis.orthonormalized() * Basis(Vector3(0.3, 1.0, 0.2).normalized(), dt * 1.3)
+	chute.set_shape(0.35, 0.0, 0.0, 0.0, 1.0 if jumper.trouble == "suikale" else 0.0)
 
 
 func _view_team(t: Dictionary, dt: float) -> void:
