@@ -1,11 +1,29 @@
 extends Node
-## Kaikki äänet syntetisoidaan käynnistyksessä, joten projekti ei tarvitse äänitiedostoja.
+## Lyhyet merkkiäänet syntetisoidaan käynnistyksessä. Musiikki, radio, hengitys ja sää ovat kansiossa sounds/ (tools/build_audio.py).
 
 const RATE := 22050
 const SETTINGS_PATH := "user://asetukset.cfg"
 
-## Äänenvoimakkuudet 0..1: kaikki, kone ja tuuli, merkkiäänet ja tehosteet.
-var volumes := {all = 0.8, ambient = 0.8, effects = 0.8}
+## Radioliikenteen tekstit, jotka näkyvät myös ruudulla.
+const RADIO := {
+	minuutti = "Hyppymestari: Minuutti hyppyyn.", naamarit = "Hyppymestari: Tarkistakaa happinaamarit.",
+	ramppi = "Hyppymestari: Ramppi aukeaa. Kaikki valmiina?", valmis_2 = "Kakkonen valmis.", valmis_3 = "Kolmonen valmis.",
+	ylos = "Hyppymestari: Nouskaa ylös.", hyppaa = "Hyppymestari: Vihreä valo. Hyppää!",
+	ulkona_2 = "Kakkonen ulkona.", ulkona_3 = "Kolmonen ulkona.", avaa = "Hyppymestari: Avaa varjo!",
+	auki_2 = "Kakkosella varjo auki.", auki_3 = "Kolmosella varjo auki.",
+	maali = "Kakkonen: Maali näkyvissä. Kääntykää vastatuuleen.", maassa_2 = "Kakkonen maassa. Kaikki kunnossa.", maassa_3 = "Kolmonen maassa.",
+	koossa = "Hyppymestari: Ryhmä koossa. Hyvä hyppy.", tutka = "Hyppymestari: Varoitus. Tutka havaitsi teidät.",
+	ukkonen = "Hyppymestari: Huomio. Ukkosrintama hyppyalueella.", lumisade = "Hyppymestari: Lumisadetta. Näkyvyys on heikko.",
+	sivutuuli = "Hyppymestari: Kova sivutuuli. Varokaa laskeutumista.",
+}
+
+## Äänenvoimakkuudet 0..1: kaikki, kone ja tuuli, merkkiäänet ja tehosteet, radio, musiikki.
+var volumes := {all = 0.8, ambient = 0.8, effects = 0.8, radio = 0.8, music = 0.7}
+var subtitle := ""              ## Käynnissä oleva radioviesti
+var _radio: AudioStreamPlayer
+var _queue: Array[String] = []
+var _silence := 0.0
+var _thunder: Array = []        ## Tulossa olevat jyrähdykset: [viive, voimakkuus, lähellä]
 var _loops := {}
 var _shots := {}
 var muted := false:
@@ -16,7 +34,7 @@ var muted := false:
 
 func _ready() -> void:
 	seed(4)
-	for id in ["ambient", "effects"]:
+	for id in ["ambient", "effects", "radio", "music"]:
 		if AudioServer.get_bus_index(id) < 0:
 			AudioServer.add_bus()
 			AudioServer.set_bus_name(AudioServer.bus_count - 1, id)
@@ -27,6 +45,17 @@ func _ready() -> void:
 	_loop("engine", _engine(2.0))
 	_loop("wind", _noise(3.0, 0.10, 0.02))
 	_loop("rustle", _noise(2.5, 0.35, 0.0, 7.0))
+	for k in [["air", "ambient"], ["rain", "ambient"], ["breath", "effects"], ["music", "music"]]: _file_loop(k[0], k[1])
+	_loops.music.process_mode = Node.PROCESS_MODE_ALWAYS
+	_radio = AudioStreamPlayer.new()
+	_radio.bus = "radio"
+	add_child(_radio)
+	for id in ["thunder_near", "thunder_far"]:
+		var p := AudioStreamPlayer.new()
+		p.stream = load("res://sounds/%s.ogg" % id)
+		p.bus = "ambient"
+		add_child(p)
+		_shots[id] = p
 	_shot("horn", _tone(0.9, func(t: float) -> float: return signf(sin(t * TAU * 420.0)) * 0.25 + signf(sin(t * TAU * 317.0)) * 0.18))
 	_shot("go", _tone(1.1, func(t: float) -> float: return signf(sin(t * TAU * 640.0)) * 0.3 * float(fmod(t, 0.22) < 0.15)))
 	_shot("beep", _tone(0.6, func(t: float) -> float: return sin(t * TAU * 2650.0) * 0.4 * float(fmod(t, 0.2) < 0.11)))
@@ -52,15 +81,73 @@ func save_volumes() -> void:
 ## Tauolla kone ja tuuli ovat hiljaa, mutta asetuksissa ne kuuluvat säätämisen ajan.
 func preview(on: bool) -> void:
 	for id in _loops:
+		if id == "music": continue
 		_loops[id].process_mode = Node.PROCESS_MODE_ALWAYS if on else Node.PROCESS_MODE_INHERIT
 
 
 ## Voimakkuudet 0..1, tuulen sävel nousee nopeuden mukana.
 func set_levels(engine: float, wind: float, rustle: float, pitch := 1.0) -> void:
-	for p in [["engine", engine], ["wind", wind], ["rustle", rustle]]:
+	for p in [["engine", engine], ["wind", wind], ["rustle", rustle], ["air", wind * wind * 0.8]]:
 		var a: AudioStreamPlayer = _loops[p[0]]
 		a.volume_db = lerpf(a.volume_db, linear_to_db(maxf(p[1], 0.0001)), 0.12)
 	_loops.wind.pitch_scale = clampf(pitch, 0.5, 2.0)
+	_loops.air.pitch_scale = clampf(0.55 + pitch * 0.35, 0.6, 1.5)
+
+
+## Musiikki, hengitys naamarissa ja sade: voimakkuudet 0..1. breath_rate = hengityksen nopeus.
+func set_mood(music: float, breath: float, rain: float, breath_rate := 1.0) -> void:
+	for p in [["music", music, 0.02], ["breath", breath, 0.10], ["rain", rain, 0.05]]:
+		var a: AudioStreamPlayer = _loops[p[0]]
+		a.volume_db = lerpf(a.volume_db, linear_to_db(maxf(p[1], 0.0005)), p[2])
+	_loops.breath.pitch_scale = breath_rate
+
+
+## Lisää viestin radioon. Viestit soivat vuorotellen.
+func radio(id: String) -> void:
+	if _queue.size() < 4 and not _queue.has(id): _queue.append(id)
+
+
+func clear_radio() -> void:
+	_queue.clear()
+	_thunder.clear()
+	_radio.stop()
+	subtitle = ""
+
+
+## Jyrähdys kuuluu sitä myöhemmin ja vaimeampana, mitä kauempana salama iski.
+func thunder(distance: float) -> void:
+	_thunder.append([distance / 340.0, clampf(1900.0 / distance, 0.25, 1.0), distance < 2600.0])
+
+
+func _process(dt: float) -> void:
+	if get_tree().paused: return
+	for t in _thunder: t[0] -= dt
+	if not _thunder.is_empty() and _thunder[0][0] <= 0.0:
+		var t: Array = _thunder.pop_front()
+		var p: AudioStreamPlayer = _shots["thunder_near" if t[2] else "thunder_far"]
+		p.volume_db = linear_to_db(t[1])
+		p.play()
+	if _radio.playing: return
+	_silence += dt
+	if _silence > 0.9: subtitle = ""
+	if _queue.is_empty(): return
+	var id: String = _queue.pop_front()
+	subtitle = RADIO[id]
+	_silence = 0.0
+	_radio.stream = load("res://sounds/radio_%s.ogg" % id)
+	_radio.play()
+
+
+func _file_loop(id: String, bus: String) -> void:
+	var s: AudioStreamOggVorbis = load("res://sounds/%s.ogg" % id)
+	s.loop = true
+	var p := AudioStreamPlayer.new()
+	p.stream = s
+	p.bus = bus
+	p.volume_db = -80.0
+	add_child(p)
+	p.play()
+	_loops[id] = p
 
 
 func play(id: String) -> void:

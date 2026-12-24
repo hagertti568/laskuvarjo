@@ -74,6 +74,7 @@ func _play_all() -> void:
 	for i in MissionData.LIST.size():
 		_play(game, i)
 	_jump_with_flip(game)
+	_play_free(game)
 	# Avaamatta jättäminen: varalaukaisin pelastaa.
 	game.start(0)
 	_fly(game, false)
@@ -110,6 +111,29 @@ func _jump_with_flip(game: Node3D) -> void:
 	check(game.jumper.mode == Physics.Mode.FALL, "varjo odottaa tempun loppua")
 	for k in 60: game.advance(1.0 / 30.0, none)
 	check(game.jumper.mode == Physics.Mode.CANOPY and game.jumper.turns.size() == 2, "varjo avautuu, kun hyppääjä on vatsallaan")
+
+
+## Vapaa hyppy onnistuu joka säässä ilman pisteitä, eikä kone lennä pilven sisällä.
+func _play_free(game: Node3D) -> void:
+	var before: Dictionary = game.best.duplicate()
+	for k in Weather.LIST.size():
+		game.free_options = {alt = FreeJump.HEIGHTS[k % 4].id, place = FreeJump.PLACES[k % 3].id, weather = Weather.LIST[k].id, time = Weather.TIMES[k % 3].id}
+		game.start(FreeJump.INDEX)
+		game.mask_on = true
+		_fly(game, true)
+		check(game.state == game.State.DEBRIEF and not game.last_result.dead and game.last_score.is_empty(),
+				"vapaa hyppy %s: %d m maalista" % [Weather.LIST[k].name, game.last_result.get("dist", -1)])
+	check(game.best == before, "vapaa hyppy ei muuta ennätyksiä")
+	check(FreeJump.load_options(game.save_path) == game.free_options, "vapaan hypyn valinnat muistetaan")
+	var clear := true
+	for h in FreeJump.HEIGHTS:
+		for w in Weather.LIST:
+			var m := FreeJump.mission({alt = h.id, place = "metsa", weather = w.id, time = "yo"})
+			clear = clear and absf(m.alt - m.cloud_alt) > m.cloud_thick * 0.5 + 200.0
+	check(clear, "kone ei ole pilven sisällä")
+	game.mission_weather = "ukkonen"
+	_play(game, 0)
+	game.mission_weather = ""
 
 
 func _play(game: Node3D, i: int) -> void:

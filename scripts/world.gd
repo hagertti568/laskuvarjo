@@ -1,4 +1,5 @@
 extends Node3D
+signal struck(distance: float)      ## salama iski, etäisyys kamerasta (m)
 ## Maasto, taivas, pilvet, maalialue ja tutka-asemat.
 
 const LEVELS := 5
@@ -25,6 +26,18 @@ var _tree_range := 500.0
 var _quality := 1
 var _streaks: MeshInstance3D
 var _streak_mat: ShaderMaterial
+var _precip: MeshInstance3D
+var _precip_mat: ShaderMaterial
+var _precip_kind := ""
+var _precip_top := 0.0
+var _precip_move := Vector3.ZERO
+var _storm := false
+var _next_strike := 6.0
+var _flash := 0.0
+var _flash_age := 9.0
+var _flash_pos := Vector3.ZERO
+var _bolt: MeshInstance3D
+var _bolt_light: DirectionalLight3D
 var _site: Node3D
 var _dishes: Array[Node3D] = []
 var _strobes: Array[Node3D] = []
@@ -39,10 +52,11 @@ func _ready() -> void:
 	_build_grass()
 	_build_clouds()
 	_build_streaks()
+	_build_precip()
 
 
 func setup(m: Dictionary, radars: Array) -> void:
-	var l: Dictionary = Missions.LIGHTS[m.light]
+	var l := Missions.look(m)
 	TerrainMath.seed_offset = m.seed
 	TerrainMath.coast = Vector4.ZERO
 	if m.has("coast"): TerrainMath.set_coast(m.coast.inland, m.coast.distance)
@@ -70,6 +84,16 @@ func setup(m: Dictionary, radars: Array) -> void:
 	for k in [["bottom", m.cloud_alt - m.cloud_thick * 0.5], ["thickness", m.cloud_thick], ["cover", m.cover], ["sun_dir", sun_dir], ["sun_color", l.sun],
 			["lit", l.cloud_lit], ["shade", l.cloud_shade], ["horizon", l.horizon], ["glow", l.glow], ["fog", l.fog], ["mist", l.mist]]:
 		_cloud_mat.set_shader_parameter(k[0], k[1])
+	_precip_kind = m.get("rain", "")
+	_precip_top = m.cloud_alt
+	var snowing := _precip_kind == "lumi"
+	_precip_mat.set_shader_parameter("size", 0.017 if snowing else 0.0065)
+	_precip_mat.set_shader_parameter("shutter", 0.006 if snowing else 0.022)
+	_precip_mat.set_shader_parameter("tint", l.horizon.lerp(Color.WHITE, 0.55 if snowing else 0.25))
+	_storm = m.get("storm", false)
+	_flash_age = 9.0
+	_next_strike = 5.0
+	_show_flash(Vector3.ZERO)
 	_build_site(m, l, radars)
 
 
@@ -101,6 +125,7 @@ func follow(cam: Vector3, dt: float) -> void:
 			g[0].custom_aabb = AABB(Vector3(cam.x - g[3], -10, cam.z - g[3]), Vector3(g[3] * 2.0, 500, g[3] * 2.0))
 	_grass.visible = _grass.visible and _quality > 0
 	_clouds.position = cam
+	if _storm: _step_storm(cam, dt)
 	for d in _dishes:
 		d.rotate_y(dt * 1.4)
 	for i in _strobes.size():
@@ -114,6 +139,110 @@ func set_streaks(cam: Vector3, velocity: Vector3, strength: float) -> void:
 	_streak_mat.set_shader_parameter("cam_mod", Vector3(fposmod(cam.x, 26.0), fposmod(cam.y, 26.0), fposmod(cam.z, 26.0)))
 	_streak_mat.set_shader_parameter("velocity", velocity)
 	_streak_mat.set_shader_parameter("strength", strength)
+
+
+## Sade tai lumisade kameran ympärillä. Pilvien yläpuolella ei sada.
+func set_precip(cam: Vector3, velocity: Vector3, wind: Vector3, dt: float, on: bool) -> void:
+	_precip.visible = on and _precip_kind != "" and _quality >= 0 and cam.y < _precip_top + 100.0
+	if not _precip.visible: return
+	var fall := wind + Vector3.DOWN * (1.6 if _precip_kind == "lumi" else 9.0)
+	_precip_move += fall * dt
+	var shift := cam - _precip_move
+	_precip.position = cam
+	_precip_mat.set_shader_parameter("shift", Vector3(fposmod(shift.x, 22.0), fposmod(shift.y, 22.0), fposmod(shift.z, 22.0)))
+	_precip_mat.set_shader_parameter("relative", fall - velocity)
+	_precip_mat.set_shader_parameter("strength", (0.75 if _precip_kind == "lumi" else 0.30) * (1.0 - smoothstep(_precip_top - 200.0, _precip_top + 100.0, cam.y)))
+
+
+func precip_level(y: float) -> float:
+	return 1.0 - smoothstep(_precip_top - 200.0, _precip_top + 100.0, y) if _precip_kind == "vesi" else 0.0
+
+
+# --- Ukkonen ----------------------------------------------------------------
+
+func _step_storm(cam: Vector3, dt: float) -> void:
+	_flash_age += dt
+	_next_strike -= dt
+	if _next_strike <= 0.0:
+		_next_strike = randf_range(7.0, 15.0)
+		_flash_age = 0.0
+		var far := randf_range(1400.0, 5200.0)
+		var a := randf() * TAU
+		_flash_pos = Vector3(cam.x + cos(a) * far, _precip_top - 150.0, cam.z + sin(a) * far)
+		_build_bolt()
+		struck.emit(cam.distance_to(_flash_pos))
+	_show_flash(cam)
+
+
+## Salama: yksi kirkas välähdys ja himmeämpi jälkihehku. Välähdyksiä ei toisteta nopeasti.
+func _show_flash(cam: Vector3) -> void:
+	var t := _flash_age
+	_flash = exp(-t * 7.0) + 0.45 * smoothstep(0.24, 0.30, t) * exp(-maxf(t - 0.30, 0.0) * 6.0)
+	if t > 2.0 or not _storm: _flash = 0.0
+	_bolt.visible = _flash > 0.12
+	_cloud_mat.set_shader_parameter("flash", Vector4(_flash_pos.x, _flash_pos.y, _flash_pos.z, _flash * 1.3))
+	_sky_mat.set_shader_parameter("flash", _flash * 0.55)
+	var d := _flash_pos - cam
+	if d.length() > 1.0: _sky_mat.set_shader_parameter("flash_dir", d.normalized())
+	_bolt_light.visible = _flash > 0.02
+	if _bolt_light.visible and d.length() > 1.0:
+		_bolt_light.light_energy = _flash * 0.9 * clampf(2600.0 / d.length(), 0.35, 1.3)
+		_bolt_light.look_at_from_position(Vector3.ZERO, -d.normalized() + Vector3(0.01, 0, 0))
+
+
+## Haarautuva murtoviiva pilvestä maahan.
+func _build_bolt() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ground := TerrainMath.ground(_flash_pos.x, _flash_pos.z)
+	_bolt_branch(st, _flash_pos, Vector3(_flash_pos.x + randf_range(-300, 300), ground, _flash_pos.z + randf_range(-300, 300)), 7.0, 2)
+	_bolt.mesh = st.commit()
+
+
+func _bolt_branch(st: SurfaceTool, from: Vector3, to: Vector3, width: float, depth: int) -> void:
+	var n := 16
+	var last := from
+	var long := from.distance_to(to)
+	for i in range(1, n + 1):
+		var p := from.lerp(to, float(i) / n)
+		if i < n: p += Vector3(randf_range(-1, 1), randf_range(-0.4, 0.4), randf_range(-1, 1)) * long * 0.035
+		for side in [Vector3.RIGHT, Vector3.BACK]:
+			var w: Vector3 = side * width * 0.5
+			for v in [last - w, last + w, p + w, last - w, p + w, p - w]: st.add_vertex(v)
+		if depth > 0 and i > 2 and i < n - 3 and randf() < 0.24:
+			_bolt_branch(st, p, p + (to - from).normalized() * long * randf_range(0.12, 0.3) + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)) * long * 0.16, width * 0.45, depth - 1)
+		last = p
+
+
+func _build_precip() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	for i in 5200:
+		var p := Vector3(rng.randf(), rng.randf(), rng.randf())
+		for uv in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
+			st.set_uv(uv)
+			st.add_vertex(p)
+	_precip_mat = ShaderMaterial.new()
+	_precip_mat.shader = preload("res://shaders/precip.gdshader")
+	_precip = MeshKit.add(self, st.commit(), _precip_mat)
+	_precip.custom_aabb = AABB(Vector3.ONE * -20, Vector3.ONE * 40)
+	_precip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_precip.visible = false
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.albedo_color = Color(3.0, 3.3, 4.2)
+	glow.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glow.disable_fog = true
+	_bolt = MeshKit.add(self, null, glow)
+	_bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_bolt.visible = false
+	_bolt_light = DirectionalLight3D.new()
+	_bolt_light.light_color = Color(0.72, 0.80, 1.0)
+	_bolt_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	_bolt_light.visible = false
+	add_child(_bolt_light)
 
 
 func _build_environment() -> void:

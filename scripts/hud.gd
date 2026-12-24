@@ -124,6 +124,7 @@ func _draw_compass() -> void:
 	var mx := size.x * 0.5 + d2 / 60.0 * w * 0.5
 	draw_colored_polygon(PackedVector2Array([Vector2(mx - 11, 82), Vector2(mx + 11, 82), Vector2(mx, 64)]), ORANGE)
 	var dist := to_dz.length()
+	draw_rect(Rect2(mx - 66, 86, 132, 30), Color(PANEL, 0.5))
 	_text(Vector2(mx, 108), "Maali " + ("%.1f km" % (dist / 1000.0) if dist > 1500 else "%d m" % dist), 23, ORANGE, bold, HORIZONTAL_ALIGNMENT_CENTER)
 	draw_line(Vector2(size.x * 0.5, 22), Vector2(size.x * 0.5, 68), SAND, 2.0)
 
@@ -251,6 +252,10 @@ func _draw_message() -> void:
 	if game.trick_time > 0.0:
 		var label: String = game.trick + (" × %d" % game.trick_count if game.trick_count > 1 else "")
 		_text(Vector2(x, size.y * 0.33), label, 32, Color(SAND, clampf(game.trick_time * 1.5, 0.0, 1.0)), bold, HORIZONTAL_ALIGNMENT_CENTER)
+	if game.sound.subtitle != "":
+		var long := font.get_string_size(game.sound.subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 32
+		draw_rect(Rect2(x - long * 0.5, size.y - 128, long, 36), Color(PANEL, 0.55))
+		_text(Vector2(x, size.y - 102), game.sound.subtitle, 24, Color(0.72, 0.90, 0.66), null, HORIZONTAL_ALIGNMENT_CENTER)
 	var hint: String = game.hint()
 	if hint != "":
 		var w := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 44

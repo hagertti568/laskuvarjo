@@ -11,6 +11,10 @@ signal settings_closed
 signal volume_changed(id: String, value: float)
 signal quality_changed(level: int)
 signal volume_released(id: String)
+signal free_opened
+signal quit_pressed
+signal free_changed(key: String, id: String)
+signal weather_changed(id: String)
 
 const SAND := Color(0.93, 0.90, 0.80)
 const ORANGE := Color(1.0, 0.49, 0.12)
@@ -117,19 +121,17 @@ func _button(parent: Control, text: String, action: Callable, primary := false) 
 	return b
 
 
-func show_main(best: Dictionary) -> void:
+func show_main(best: Dictionary, weather := "") -> void:
 	var box := _new_page(0.80, 640.0)
-	box.position = Vector2(56, 40)
+	box.position = Vector2(56, 26)
+	box.add_theme_constant_override("separation", 10)
 	box.custom_minimum_size.x = 528
-	_label(box, "LASKUVARJO", 82, SAND, _stencil).add_theme_constant_override("line_spacing", -10)
+	_label(box, "LASKUVARJO", 78, SAND, _stencil).add_theme_constant_override("line_spacing", -10)
 	_label(box, "HALO- ja HAHO-hyppyjä kuljetuskoneen perärampilta", 25, ORANGE, _bold)
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 6
-	box.add_child(gap)
 	for i in Missions.LIST.size():
 		var m := Missions.LIST[i]
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(528, 126)
+		b.custom_minimum_size = Vector2(528, 118)
 		b.add_theme_stylebox_override("normal", _style(Color(0.15, 0.17, 0.115, 0.95)))
 		b.add_theme_stylebox_override("hover", _style(Color(0.21, 0.235, 0.155, 0.98), ORANGE))
 		b.add_theme_stylebox_override("pressed", _style(Color(0.11, 0.12, 0.08, 1), ORANGE))
@@ -153,6 +155,9 @@ func show_main(best: Dictionary) -> void:
 		var brief := _label(v, m.brief, 21, Color(SAND, 0.82))
 		brief.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		if i == 0: b.grab_focus.call_deferred()
+	var free := _button(box, "Vapaa hyppy: valitse korkeus, paikka ja sää", func() -> void: free_opened.emit())
+	free.name = "free"
+	free.mouse_entered.connect(func() -> void: free.grab_focus())
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 22)
@@ -164,11 +169,75 @@ func show_main(best: Dictionary) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	_page.add_child(row)
+	# Tehtäviin voi vaihtaa sään napista, joka kiertää vaihtoehdot läpi
+	var ids := [""]
+	for w in Weather.LIST: ids.append(w.id)
+	var sky := _button(row, "", func() -> void: pass)
+	sky.name = "weather"
+	var show_sky := func(id: String) -> void: sky.text = "Tehtävien sää: %s" % (Weather.find(Weather.LIST, id).get("name", "oma"))
+	show_sky.call(weather)
+	var now := [weather]
+	sky.pressed.connect(func() -> void:
+		now[0] = ids[(ids.find(now[0]) + 1) % ids.size()]
+		show_sky.call(now[0])
+		weather_changed.emit(now[0]))
 	_button(row, "Asetukset", func() -> void: settings_opened.emit())
-	_button(row, "Lopeta", func() -> void: get_tree().quit())
+	_button(row, "Lopeta", func() -> void: quit_pressed.emit())
 	row.set_anchors_and_offsets_preset(PRESET_BOTTOM_RIGHT, PRESET_MODE_MINSIZE, 28)
 	row.grow_horizontal = GROW_DIRECTION_BEGIN
 	row.grow_vertical = GROW_DIRECTION_BEGIN
+
+
+## Rivi rinnakkaisia nappeja, joista yksi on valittuna. picked saa valitun numeron.
+func _choices(parent: Control, names: Array, selected: int, picked: Callable) -> Array[Button]:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14 if names.size() < 4 else 8)
+	parent.add_child(row)
+	var buttons: Array[Button] = []
+	var mark := func(level: int) -> void:
+		for i in buttons.size():
+			var on := i == level
+			buttons[i].add_theme_stylebox_override("normal", _style(ORANGE if on else Color(0.17, 0.19, 0.13, 0.95), Color.TRANSPARENT, 13))
+			for c in ["font_color", "font_hover_color", "font_focus_color"]:
+				buttons[i].add_theme_color_override(c, Color(0.08, 0.05, 0.02) if on and c != "font_hover_color" else SAND)
+	for i in names.size():
+		var b := _button(row, names[i], func() -> void:
+			mark.call(i)
+			picked.call(i))
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		buttons.append(b)
+	mark.call(selected)
+	return buttons
+
+
+## Vapaan hypyn valinnat. Tausta näyttää valitun paikan ja sään heti.
+func show_free(options: Dictionary) -> void:
+	var box := _new_page(0.80, 800.0)
+	box.position = Vector2(56, 48)
+	box.custom_minimum_size.x = 688
+	_label(box, "VAPAA HYPPY", 66, SAND, _stencil)
+	_label(box, "Ei tehtävää eikä pisteitä. Trikkaile rauhassa.", 25, ORANGE, _bold)
+	for r in FreeJump.ROWS:
+		var names := []
+		var at := 0
+		for k in r[2].size():
+			names.append(r[2][k].name)
+			if r[2][k].id == options[r[0]]: at = k
+		_label(box, r[1], 26, SAND, _bold)
+		var list: Array = r[2]
+		var key: String = r[0]
+		var buttons := _choices(box, names, at, func(i: int) -> void: free_changed.emit(key, list[i].id))
+		for i in buttons.size(): buttons[i].name = "%s%d" % [key, i]
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 10
+	box.add_child(gap)
+	_button(box, "Hyppää", func() -> void: mission_chosen.emit(FreeJump.INDEX), true).grab_focus()
+	_button(box, "Takaisin", func() -> void:
+		mission_hovered.emit(0)
+		to_menu.emit())
+	_back = func() -> void:
+		mission_hovered.emit(0)
+		to_menu.emit()
 
 
 func _center(box: VBoxContainer, width: float) -> void:
@@ -189,19 +258,16 @@ func show_pause() -> void:
 	_back = func() -> void: resume.emit()
 
 
-## Äänenvoimakkuudet. volumes: {all, ambient, effects} välillä 0..1.
+## Äänenvoimakkuudet. volumes: {all, ambient, effects, radio, music} välillä 0..1.
 func show_settings(volumes: Dictionary, quality := 1) -> void:
 	var box := _new_page(0.80)
 	_label(box, "ASETUKSET", 64, SAND, _stencil).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	for k in [["all", "Kaikki äänet"], ["ambient", "Kone ja tuuli"], ["effects", "Merkkiäänet ja tehosteet"]]:
+	for k in [["all", "Kaikki äänet"], ["ambient", "Kone ja tuuli"], ["effects", "Merkkiäänet ja tehosteet"], ["radio", "Radio"], ["music", "Musiikki"]]:
 		var id: String = k[0]
-		var row := HBoxContainer.new()
-		box.add_child(row)
-		_label(row, k[1], 26, SAND, _bold).size_flags_horizontal = SIZE_EXPAND_FILL
-		var value := _label(row, "%d %%" % roundi(volumes[id] * 100.0), 26, ORANGE, _bold)
 		var line := HBoxContainer.new()
 		line.add_theme_constant_override("separation", 14)
 		box.add_child(line)
+		_label(line, k[1], 26, SAND, _bold).custom_minimum_size.x = 300
 		var slider := HSlider.new()
 		slider.name = id
 		slider.max_value = 100
@@ -218,6 +284,13 @@ func show_settings(volumes: Dictionary, quality := 1) -> void:
 		slider.add_theme_stylebox_override("slider", track)
 		slider.add_theme_stylebox_override("grabber_area", fill)
 		slider.add_theme_stylebox_override("grabber_area_highlight", fill)
+		var value := Label.new()
+		value.text = "%d %%" % roundi(volumes[id] * 100.0)
+		value.custom_minimum_size.x = 76
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		value.add_theme_font_override("font", _bold)
+		value.add_theme_font_size_override("font_size", 26)
+		value.add_theme_color_override("font_color", ORANGE)
 		slider.value_changed.connect(func(v: float) -> void:
 			value.text = "%d %%" % roundi(v)
 			volume_changed.emit(id, v / 100.0))
@@ -229,27 +302,11 @@ func show_settings(volumes: Dictionary, quality := 1) -> void:
 		_button(line, "Kovemmalle", func() -> void:
 			slider.value += 10
 			volume_released.emit(id))
+		line.add_child(value)
 		if id == "all": less.grab_focus.call_deferred()
 	_label(box, "Grafiikka", 26, SAND, _bold)
-	var choices := HBoxContainer.new()
-	choices.add_theme_constant_override("separation", 14)
-	box.add_child(choices)
-	var buttons: Array[Button] = []
-	var names := ["Kevyt", "Normaali", "Hieno"]
-	var mark := func(level: int) -> void:
-		for i in 3:
-			var on := i == level
-			buttons[i].add_theme_stylebox_override("normal", _style(ORANGE if on else Color(0.17, 0.19, 0.13, 0.95), Color.TRANSPARENT, 13))
-			for c in ["font_color", "font_hover_color", "font_focus_color"]:
-				buttons[i].add_theme_color_override(c, Color(0.08, 0.05, 0.02) if on and c != "font_hover_color" else SAND)
-	for i in 3:
-		var b := _button(choices, names[i], func() -> void:
-			mark.call(i)
-			quality_changed.emit(i))
-		b.name = "quality%d" % i
-		b.size_flags_horizontal = SIZE_EXPAND_FILL
-		buttons.append(b)
-	mark.call(quality)
+	var levels := _choices(box, ["Kevyt", "Normaali", "Hieno"], quality, func(i: int) -> void: quality_changed.emit(i))
+	for i in levels.size(): levels[i].name = "quality%d" % i
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 8
 	box.add_child(gap)
@@ -257,7 +314,7 @@ func show_settings(volumes: Dictionary, quality := 1) -> void:
 	# CC BY -lisenssi edellyttää tekijän mainintaa
 	var credits := _label(box, CREDITS, 17, Color(SAND, 0.65))
 	credits.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_center(box, 720)
+	_center(box, 1060)
 	_back = func() -> void: settings_closed.emit()
 
 
@@ -268,15 +325,17 @@ func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, r
 	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if not r.is_empty():
-		for k in [["Tarkkuus", "%d m maalista" % r.dist, s.accuracy, 500], ["Laskeutuminen", "vajoama %.1f m/s" % r.sink, s.landing, 200],
-				["Näkymättömyys", "havaittu" if r.detected >= 1.0 else ("tutka näki hetken" if r.detected > 0.0 else "ei havaintoja"), s.stealth, 200],
-				["Varjon avaus", "varavarjo" if r.reserve else "%d m maasta" % (roundi(r.open_agl / 10.0) * 10), s.opening, 100]]:
+		for k in [["Tarkkuus", "%d m maalista" % r.dist, s.get("accuracy", 0), 500], ["Laskeutuminen", "vajoama %.1f m/s" % r.sink, s.get("landing", 0), 200],
+				["Näkymättömyys", "havaittu" if r.detected >= 1.0 else ("tutka näki hetken" if r.detected > 0.0 else "ei havaintoja"), s.get("stealth", 0), 200],
+				["Varjon avaus", "varavarjo" if r.reserve else "%d m maasta" % (roundi(r.open_agl / 10.0) * 10), s.get("opening", 0), 100]]:
+			if s.is_empty() and k[0] == "Näkymättömyys": continue
 			var row := HBoxContainer.new()
 			box.add_child(row)
 			var a := _label(row, k[0], 26, SAND, _bold)
 			a.custom_minimum_size.x = 200
 			var b := _label(row, k[1], 23, Color(SAND, 0.75))
 			b.size_flags_horizontal = SIZE_EXPAND_FILL
+			if s.is_empty(): continue
 			_label(row, "%d / %d" % [k[2], k[3]], 26, ORANGE if k[2] >= k[3] * 0.5 else Color(0.95, 0.4, 0.3), _bold)
 			var bar := ProgressBar.new()
 			bar.max_value = k[3]
@@ -286,8 +345,7 @@ func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, r
 			bar.add_theme_stylebox_override("background", _style(Color(1, 1, 1, 0.13), Color.TRANSPARENT, 0))
 			bar.add_theme_stylebox_override("fill", _style(ORANGE, Color.TRANSPARENT, 0))
 			box.add_child(bar)
-		var total := _label(box, "%d pistettä%s" % [s.total, ", uusi ennätys" if record else ""], 42, ORANGE, _bold)
-		total.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		if not s.is_empty(): _total(box, s.total, record)
 	var row2 := HBoxContainer.new()
 	row2.add_theme_constant_override("separation", 14)
 	box.add_child(row2)
@@ -296,3 +354,7 @@ func show_debrief(title: String, detail: String, r: Dictionary, s: Dictionary, r
 	again.grab_focus()
 	_button(row2, "Päävalikko", func() -> void: to_menu.emit()).size_flags_horizontal = SIZE_EXPAND_FILL
 	_center(box, 660)
+
+
+func _total(box: Control, points: int, record: bool) -> void:
+	_label(box, "%d pistettä%s" % [points, ", uusi ennätys" if record else ""], 42, ORANGE, _bold).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

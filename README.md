@@ -40,9 +40,17 @@ Pisteet: tarkkuus 500, laskeutuminen 200, näkymättömyys 200 ja varjon avaus 1
 
 Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukovalikon kohdasta **Asetukset**. Samassa paikassa on grafiikan laatu: Kevyt, Normaali tai Hieno.
 
+## Vapaa hyppy ja sää
+
+Päävalikon **Vapaa hyppy** on hyppy ilman tehtävää ja pisteitä. Valitse korkeus (2 000, 4 000, 6 000 tai 9 000 m), paikka, sää ja vuorokaudenaika. Säät ovat selkeä, pilvinen, sivutuuli, lumisade ja ukkonen.
+
+Tehtäviin voi vaihtaa sään päävalikon oikean alakulman napista **Tehtävien sää**.
+
 ## Rakenne
 
 - `scripts/missions.gd`: tehtävät, tuuli, korkeudet ja valaistus. Helpoin paikka aloittaa muokkaus.
+- `scripts/weather.gd`: säät ja vuorokaudenajat. Uusi sää syntyy lisäämällä rivi listaan.
+- `scripts/free_jump.gd`: vapaan hypyn korkeudet ja paikat.
 - `scripts/jump_physics.gd`: vapaapudotuksen ja varjon fysiikka sekä pisteet.
 - `scripts/game.gd`: pelin kulku, kamera ja ryhmän muut hyppääjät.
 - `scripts/intro.gd`: alkukohtauksen ajoitus, kuvakulmat, istumapaikat ja käsimerkit.
@@ -52,7 +60,8 @@ Peliohjain toimii myös. Äänenvoimakkuudet löytyvät päävalikon ja taukoval
 - `scripts/world.gd` ja `shaders/`: maasto, puut, talot, taivas ja tilavuuspilvet.
 - `scripts/texture_kit.gd` ja `mesh_kit.gd`: pintatekstuurit ja materiaalit, jotka luodaan käynnistyksessä.
 - `scripts/hud.gd` ja `menu.gd`: mittaristo ja valikot.
-- `scripts/sound.gd`: äänet, jotka luodaan käynnistyksessä.
+- `scripts/sound.gd`: äänet ja radioviestit. Merkkiäänet luodaan käynnistyksessä, muut ovat kansiossa `sounds/`.
+- `tools/build_audio.py`: tekee kansion `sounds/` äänet. Radion puhe on tehty Festival-puhesynteesin suomenkielisillä Suopuhe-äänillä.
 
 ## Testit
 

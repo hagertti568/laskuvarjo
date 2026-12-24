@@ -94,6 +94,13 @@ static func wind_at(wind: Dictionary, alt: float) -> Vector3:
 	return heading_vec(wind.to + wind.veer * k) * lerpf(wind.low, wind.high, k)
 
 
+## Puuskat: hidas aaltoilu, jonka voima on tuulen "gust" (m/s). Maan lähellä puuska on myös pystysuuntainen.
+static func gust_at(wind: Dictionary, t: float) -> Vector3:
+	var g: float = wind.get("gust", 0.0)
+	if g <= 0.0: return Vector3.ZERO
+	return Vector3(sin(t * 0.83) + 0.6 * sin(t * 2.1 + 1.0), 0.40 * sin(t * 1.37 + 2.0) + 0.25 * sin(t * 3.1), sin(t * 0.71 + 4.0) + 0.6 * sin(t * 1.9)) * g * 0.7
+
+
 static func deploy(j: Jumper, reserve := false) -> bool:
 	if j.mode != Mode.FALL:
 		return false
@@ -184,7 +191,7 @@ static func eye_basis(j: Jumper) -> Basis:
 
 static func step(j: Jumper, c: Controls, wind: Dictionary, dt: float) -> void:
 	j.time += dt
-	var w := wind_at(wind, j.pos.y)
+	var w := wind_at(wind, j.pos.y) + gust_at(wind, j.time)
 	var rho := air_density(j.pos.y)
 	match j.mode:
 		Mode.FALL: _step_fall(j, c, w, rho, dt)

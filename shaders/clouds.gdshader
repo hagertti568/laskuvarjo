@@ -18,6 +18,7 @@ uniform vec3 horizon : source_color = vec3(0.7);
 uniform float glow = 0.4;
 uniform float fog = 0.00003;
 uniform float mist = 0.0002;
+uniform vec4 flash = vec4(0.0);   // salama pilven sisällä: paikka ja voima
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy * 2.0, 1.0, 1.0);
@@ -88,6 +89,8 @@ void fragment() {
 			float light = exp(-(max(top - h, 0.0) * 1.3 + block * 6.5));
 			light = mix(light, 1.0, 0.10) * (0.72 + 0.28 * smoothstep(0.0, 0.5, h));
 			vec3 c = mix(shade, lit, light) + sun_color * scatter * glow * (0.3 + 0.7 * light);
+			vec3 to_flash = (p - flash.xyz) / 1700.0;
+			c += vec3(0.80, 0.86, 1.0) * flash.w * exp(-dot(to_flash, to_flash)) * (0.35 + 0.65 * d);
 			float a = 1.0 - exp(-d * ds / 75.0);
 			c = mix(c, horizon + sun_color * scatter * glow * 0.5, 1.0 - exp(-t * fog * 0.85));
 			col += trans * a * c;

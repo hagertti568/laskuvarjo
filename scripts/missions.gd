@@ -46,8 +46,18 @@ const LIGHTS := {
 		ambient = Color(0.30, 0.42, 0.66), ambient_energy = 0.13, zenith = Color(0.026, 0.042, 0.085), horizon = Color(0.13, 0.17, 0.25),
 		fog = 0.000040, mist = 0.00050, exposure = 1.25, night = 1.0, stars = 0.9, glow = 0.16, disc = 3.0,
 		cloud_lit = Color(0.36, 0.42, 0.54), cloud_shade = Color(0.075, 0.10, 0.16), lamp = Color(1.0, 0.30, 0.20), lamp_energy = 0.62},
+	sunset = {sun_side = 12.0, sun_height = 5.5, sun = Color(1.0, 0.54, 0.26), sun_energy = 2.2,
+		ambient = Color(0.52, 0.52, 0.62), ambient_energy = 0.50, zenith = Color(0.13, 0.20, 0.42), horizon = Color(0.98, 0.60, 0.38),
+		haze = Color(0.66, 0.46, 0.44), saturation = 0.96,
+		fog = 0.000038, mist = 0.00035, exposure = 1.0, night = 0.5, stars = 0.0, glow = 0.70, disc = 14.0,
+		cloud_lit = Color(1.0, 0.70, 0.50), cloud_shade = Color(0.36, 0.33, 0.48), lamp = Color(1.0, 0.98, 0.945), lamp_energy = 0.85},
 	dawn = {sun_side = 15.0, sun_height = 8.0, sun = Color(1.0, 0.68, 0.40), sun_energy = 2.0,
 		ambient = Color(0.50, 0.58, 0.80), ambient_energy = 0.50, zenith = Color(0.20, 0.31, 0.50), horizon = Color(0.88, 0.71, 0.60),
 		fog = 0.000034, mist = 0.00075, exposure = 1.0, night = 0.35, stars = 0.0, glow = 0.55, disc = 14.0,
 		cloud_lit = Color(1.0, 0.83, 0.67), cloud_shade = Color(0.40, 0.44, 0.58), lamp = Color(1.0, 0.36, 0.24), lamp_energy = 0.62},
 }
+
+
+## Tehtävän valaistus: sää voi antaa oman muunnelman.
+static func look(m: Dictionary) -> Dictionary:
+	return m.get("look", LIGHTS[m.light])

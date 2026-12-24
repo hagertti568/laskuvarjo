@@ -17,6 +17,8 @@ const O2_SECONDS := 1000.0
 
 var state := State.MENU
 var mission: Dictionary = Missions.LIST[0]
+var free_options := FreeJump.DEFAULT.duplicate()   # vapaan hypyn valinnat
+var mission_weather := ""       # tehtäviin valittu sää, tyhjä = tehtävän oma
 var mission_index := 0
 var jumper: JumpPhysics.Jumper
 var agl := 0.0
@@ -71,6 +73,7 @@ var _slow_time := 0.0
 var _landed_time := 0.0
 var _landing_text := ["", ""]
 var _call_done := false
+var _goal_called := false
 var _hover := 0.0
 var _cam_heading := 0.0
 
@@ -111,6 +114,19 @@ func _ready() -> void:
 	layer.add_child(_fx)
 	menu.mission_chosen.connect(func(i: int) -> void: start(i))
 	menu.mission_hovered.connect(_preview)
+	menu.quit_pressed.connect(_quit)
+	get_tree().auto_accept_quit = false
+	menu.free_opened.connect(func() -> void:
+		_prepare(FreeJump.INDEX)
+		menu.show_free(free_options))
+	menu.free_changed.connect(func(k: String, id: String) -> void:
+		free_options[k] = id
+		_prepare(FreeJump.INDEX))
+	menu.weather_changed.connect(func(id: String) -> void:
+		mission_weather = id
+		_prepare(maxi(mission_index, 0)))
+	world.struck.connect(func(distance: float) -> void:
+		if playing(): sound.thunder(distance))
 	menu.resume.connect(_unpause)
 	menu.restart.connect(func() -> void: start(mission_index, false))
 	menu.to_menu.connect(open_menu)
@@ -124,8 +140,10 @@ func _ready() -> void:
 		_auto_quality = false
 		world.set_quality(q))
 	menu.volume_released.connect(func(id: String) -> void:
-		if id != "ambient": sound.play("beep"))
+		if id == "radio": sound.radio("koossa")
+		elif id in ["all", "effects"]: sound.play("beep"))
 	_load_best()
+	free_options = FreeJump.load_options(save_path)
 	_load_quality()
 	open_menu()
 
@@ -179,7 +197,9 @@ func open_menu() -> void:
 	aircraft.visible = true
 	aircraft.ramp_open = 1.0
 	_prepare(mission_index)
-	menu.show_main(best)
+	sound.clear_radio()
+	if mission_index == FreeJump.INDEX: menu.show_free(free_options)
+	else: menu.show_main(best, mission_weather)
 
 
 func _preview(i: int) -> void:
@@ -189,13 +209,13 @@ func _preview(i: int) -> void:
 
 func _prepare(i: int) -> void:
 	mission_index = i
-	mission = Missions.LIST[i]
+	mission = FreeJump.mission(free_options) if i == FreeJump.INDEX else Weather.apply(Missions.LIST[i], mission_weather)
 	radars.clear()
 	var d := JumpPhysics.heading_vec(mission.heading)
 	for r in mission.radars:
 		radars.append({pos = -d * r.along + Vector3(-d.z, 0, d.x) * r.side, r = r.r})
 	world.setup(mission, radars)
-	var l: Dictionary = Missions.LIGHTS[mission.light]
+	var l := Missions.look(mission)
 	aircraft.set_lamps(l.lamp, l.lamp_energy, l.horizon, maxf(0.6, l.ambient_energy * 2.2))
 	_plane_pos = exit_point() - d * PLANE_SPEED * (GREEN_TIME + 4.0)
 	_place_plane()
@@ -215,6 +235,8 @@ func exit_point() -> Vector3:
 func start(i: int, intro := true) -> void:
 	get_tree().paused = false
 	_prepare(i)
+	sound.clear_radio()
+	if i == FreeJump.INDEX: FreeJump.save_options(save_path, free_options)
 	menu.clear()
 	hud.build_map(exit_point(), mission.snow)
 	state = State.CABIN
@@ -240,6 +262,7 @@ func start(i: int, intro := true) -> void:
 	seen = false
 	_nvg = false
 	_call_done = false
+	_goal_called = false
 	jumper = null
 	last_result = {}
 	signal_state = 1
@@ -272,6 +295,17 @@ func skip_intro() -> void:
 
 func _sound(id: String) -> void:
 	if not _skipping: sound.play(id)
+
+
+## Sulkee pelin heti. Godotin tavallinen lopetus jäi testeissä joskus odottamaan näytönohjainta hypyn jälkeen.
+## Asetukset ja ennätykset tallennetaan jo silloin, kun ne muuttuvat.
+func _quit() -> void:
+	if DisplayServer.get_name() != "headless": OS.kill(OS.get_process_id())
+	get_tree().quit()
+
+
+func _radio(id: String) -> void:
+	if not _skipping: sound.radio(id)
 
 
 func say(text: String, col := Color(0.93, 0.9, 0.8), sec := 3.0) -> void:
@@ -357,6 +391,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST: _quit()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and playing() and is_inside_tree() and not get_tree().paused:
 		pause()
 
@@ -373,7 +408,7 @@ func _close_settings() -> void:
 	f.load(sound.SETTINGS_PATH)
 	if not _auto_quality: f.set_value("kuva", "laatu", quality)
 	f.save(sound.SETTINGS_PATH)
-	if state == State.MENU: menu.show_main(best)
+	if state == State.MENU: menu.show_main(best, mission_weather)
 	else: menu.show_pause()
 
 
@@ -529,18 +564,29 @@ func _step_cabin(dt: float, c: JumpPhysics.Controls) -> void:
 	_cabin_time += dt
 	aircraft.ramp_open = clampf((_cabin_time - RAMP_TIME) / 6.0, 0.0, 1.0)
 	var passed := func(t: float) -> bool: return before < t and _cabin_time >= t
-	if passed.call(4.6): say("Hyppymestari: minuutti hyppyyn", Color(0.93, 0.9, 0.8), 2.6)
+	if passed.call(4.6):
+		say("Minuutti hyppyyn", Color(0.93, 0.9, 0.8), 2.6)
+		_radio("minuutti")
+		if needs_oxygen(): _radio("naamarit")
+		elif mission.get("weather", "") in ["ukkonen", "lumisade"]: _radio(mission.weather)
 	if passed.call(RAMP_TIME - 0.3):
 		say("Ramppi aukeaa. Kaikki valmiina?", Color(0.93, 0.9, 0.8), 2.6)
 		_sound("horn")
-	if passed.call(11.3): say("Valmiina!", Color(0.93, 0.9, 0.8), 1.9)
-	if passed.call(13.8): say("Nouskaa ylös!", Color(0.93, 0.9, 0.8), 2.0)
+		_radio("ramppi")
+	if passed.call(11.3):
+		say("Valmiina!", Color(0.93, 0.9, 0.8), 1.9)
+		_radio("valmis_2")
+		if mission.get("rain", "") == "" and mission.wind.low < 7.0: _radio("valmis_3")
+	if passed.call(13.8):
+		say("Nouskaa ylös!", Color(0.93, 0.9, 0.8), 2.0)
+		_radio("ylos")
 	if passed.call(GREEN_TIME):
 		signal_state = 2
 		aircraft.set_signal(2)
 		_sound("go")
+		_radio("hyppaa")
 		say("Hyppää!", Color(0.5, 1.0, 0.45), 2.0)
-	if passed.call(GREEN_TIME + GREEN_LENGTH):
+	if passed.call(GREEN_TIME + GREEN_LENGTH) and not mission.get("free", false):
 		signal_state = 1
 		aircraft.set_signal(1)
 		_finish_without_landing("HYPPY PERUTTIIN", "Vihreä valo ehti sammua. Kone palaa tukikohtaan.")
@@ -627,14 +673,18 @@ func _step_air(dt: float, c: JumpPhysics.Controls) -> void:
 		if not _call_done and dz_alt < mission.open_call and mission.distance == 0.0 or (mission.distance > 0.0 and not _call_done and _air_time > 3.5):
 			_call_done = true
 			sound.play("beep")
+			_radio("avaa")
 			say("Avaa varjo!", Color(1, 0.55, 0.2), 2.5)
 		if agl < JumpPhysics.AAD_HEIGHT and jumper.vel.y < -35.0:
 			_open(true)
+	elif jumper.mode == JumpPhysics.Mode.CANOPY and not _goal_called and agl < 450.0:
+		_goal_called = true
+		_radio("sivutuuli" if mission.wind.low > 7.0 else "maali")
 	_step_radar(dt, dz_alt)
 	if agl < 9.0 and jumper.mode == JumpPhysics.Mode.CANOPY and TerrainMath.forest(p.x, p.z) > 0.6:
 		_land("puu")
 	elif agl <= 0.0:
-		_land("vesi" if TerrainMath.raw_height(p.x, p.z) < 0.0 and mission.snow < 0.5 else "maa")
+		_land("vesi" if TerrainMath.raw_height(p.x, p.z) < 0.0 and (mission.snow < 0.5 or mission.has("coast")) else "maa")
 
 
 func _step_radar(dt: float, dz_alt: float) -> void:
@@ -649,6 +699,7 @@ func _step_radar(dt: float, dz_alt: float) -> void:
 		var before := detected
 		detected = minf(1.0, detected + dt / 25.0)
 		if before < 1.0 and detected >= 1.0:
+			_radio("tutka")
 			say("Tutka havaitsi sinut", Color(1, 0.3, 0.2))
 
 
@@ -674,11 +725,12 @@ func _land(surface: String) -> void:
 		surface = surface, reserve = j.reserve, detected = detected, dead = dead,
 		open_agl = maxf(0.0, j.open_alt - TerrainMath.DZ_HEIGHT), window = mission.open_window,
 	}
-	last_score = JumpPhysics.score(last_result)
+	last_score = {} if mission.get("free", false) else JumpPhysics.score(last_result)
 	if surface != "puu": j.pos.y = TerrainMath.ground(j.pos.x, j.pos.z) + Soldier.HIP
 	j.mode = JumpPhysics.Mode.DOWN
 	sound.play("thud")
-	if dead: _landing_text = ["TEHTÄVÄ EPÄONNISTUI", "Osuit maahan liian kovaa."]
+	if not dead and surface == "maa": _radio("koossa")
+	if dead: _landing_text = ["HYPPY EPÄONNISTUI" if mission.get("free", false) else "TEHTÄVÄ EPÄONNISTUI", "Osuit maahan liian kovaa."]
 	elif surface == "puu": _landing_text = ["PUUHUN", "Jäit roikkumaan metsään. Etsi laskeutumiseen aukea."]
 	elif surface == "vesi": _landing_text = ["JÄRVEEN", "Laskeuduit veteen. Pelastusliivi kantoi rantaan."]
 	elif sink > 6.5: _landing_text = ["KOVA LASKU", "Aloita loppuveto noin neljä metriä ennen maata."]
@@ -691,6 +743,9 @@ func _land(surface: String) -> void:
 func _debrief() -> void:
 	state = State.DEBRIEF
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if last_score.is_empty():
+		menu.show_debrief(_landing_text[0], _landing_text[1], last_result, {}, false)
+		return
 	var old: int = best.get(mission.id, 0)
 	var record: bool = last_score.total > old
 	if record:
@@ -722,6 +777,7 @@ func _load_best() -> void:
 
 func _save_best() -> void:
 	var f := ConfigFile.new()
+	f.load(save_path)
 	for k in best: f.set_value("pisteet", k, best[k])
 	f.save(save_path)
 
@@ -750,6 +806,7 @@ func _step_team_cabin(t: Dictionary, dt: float) -> void:
 	t.local.z += speed * dt
 	body.walk_speed = speed
 	if t.local.z > Aircraft.EXIT_Z + 0.2 and aircraft.ramp_open >= 1.0:
+		if t.slot < 2: _radio("ulkona_%d" % (t.slot + 2))
 		t.jumper = JumpPhysics.Jumper.new(aircraft.transform * (t.local + Vector3.UP * Soldier.HIP), JumpPhysics.heading_vec(mission.heading) * PLANE_SPEED, mission.heading)
 
 
@@ -771,7 +828,7 @@ func _step_team_air(t: Dictionary, dt: float) -> void:
 				j.pos += gap * (1.0 - exp(-dt * 0.45))
 			c.turn = clampf(JumpPhysics.angle_diff(jumper.heading, j.heading) / 40.0, -1.0, 1.0)
 		var follow_open: bool = jumper != null and jumper.mode != JumpPhysics.Mode.FALL and _open_age() > 0.8 + t.slot * 0.7
-		if follow_open or g < 700.0: JumpPhysics.deploy(j)
+		if (follow_open or g < 700.0) and JumpPhysics.deploy(j) and t.slot < 2: _radio("auki_%d" % (t.slot + 2))
 	elif j.mode == JumpPhysics.Mode.CANOPY:
 		var target: Vector3 = Vector3([-16, 18, -4][t.slot], 0, [14, 9, -20][t.slot])
 		c = JumpPhysics.canopy_pilot(j, target, mission.wind, g)
@@ -784,6 +841,7 @@ func _step_team_air(t: Dictionary, dt: float) -> void:
 		j.pos.y = TerrainMath.ground(j.pos.x, j.pos.z) + Soldier.HIP
 		j.mode = JumpPhysics.Mode.DOWN
 		t.landed = true
+		if t.slot < 2 and state == State.AIR: _radio("maassa_%d" % (t.slot + 2))
 
 
 func _open_age() -> float:
@@ -819,6 +877,13 @@ func _update_view(dt: float) -> void:
 	if get_tree().paused: engine = 0.0
 	sound.set_levels(engine, clampf(air / 95.0, 0.0, 1.0) ** 1.4 if flying else (0.35 * aircraft.ramp_open if state == State.CABIN else 0.0),
 			0.22 if flying and not fall else 0.0, 0.6 + air / 90.0)
+	var out := state == State.AIR or state == State.LANDED
+	var wind := JumpPhysics.wind_at(mission.wind, cam.position.y)
+	world.set_precip(cam.position, jumper.vel if jumper and state == State.AIR else Vector3.ZERO, wind, dt, out and _exit_view <= 1.2)
+	var breathing := mask_on and playing() and not get_tree().paused
+	sound.set_mood(0.75 if state == State.MENU else (0.35 if state == State.DEBRIEF else 0.0),
+			(0.75 if first_person else 0.45) if breathing else 0.0,
+			world.precip_level(cam.position.y) * (0.6 if out else 0.0), 1.0 + hypoxia * 0.35 + (0.12 if fall else 0.0))
 	if hud.game and jumper:
 		reach = JumpPhysics.glide_reach(jumper.pos, mission.wind, TerrainMath.DZ_HEIGHT)
 
