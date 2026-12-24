@@ -736,6 +736,7 @@ func _update_view(dt: float) -> void:
 	var flying := playing() and jumper != null and jumper.mode != JumpPhysics.Mode.DOWN
 	world.set_streaks(cam.position, jumper.vel if jumper else Vector3.ZERO, clampf((air - 25.0) / 60.0, 0.0, 0.5) if flying and _exit_view <= 1.0 else 0.0)
 	world.env.tonemap_exposure = world.base_exposure * ((9.0 if mission.light == "night" else 1.5) if _nvg else 1.0)
+	aircraft.fill.visible = state == State.CABIN
 	world.set_light_shafts(state == State.CABIN or (jumper != null and _exit_view > 0.0))
 	_fx.visible = quality > 0 or _nvg or hypoxia > 0.01
 	_fx.material.set_shader_parameter("nvg", 1.0 if _nvg else 0.0)
@@ -783,6 +784,7 @@ func _view_cabin(dt: float) -> void:
 	c += Vector3(sin(t * 31.0), sin(t * 37.0 + 1.0), 0) * 0.004 + Vector3(0, sin(t * 1.3), 0) * 0.02
 	cam.fov = 74.0 if first_person else 68.0
 	cam.position = aircraft.transform * c
+	aircraft.fill.position = c + side * 0.5 + Vector3(0, 0.35, 0)
 	cam.look_at(aircraft.transform * (c + ahead), Vector3.UP)
 	_cam_heading = mission.heading + 180.0 + _look.x
 

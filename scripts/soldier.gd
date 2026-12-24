@@ -10,6 +10,7 @@ const FOREARM := 0.25
 const THIGH := 0.42
 const SHIN := 0.42
 const SHOULDER := Vector3(0.205, 0.435, 0.0)
+const RUCK_JOINT := Vector3(0.0, 0.02, 0.15)
 const HIP_JOINT := Vector3(0.095, -0.03, 0.0)
 
 ## Ohjauskahvan paikka selkärangan koordinaateissa: ylhäällä ja pohjaan vedettynä.
@@ -34,6 +35,7 @@ var _stride := 0.0              # kävelyn voimakkuus 0..1, pehmennetty
 var _time := 0.0
 var _spine: Node3D
 var _head: Node3D
+var _ruck: Node3D                # varustereppu lantion alla
 var _arms: Array[Node3D] = []
 var _fores: Array[Node3D] = []
 var _hands: Array[Node3D] = []
@@ -67,12 +69,10 @@ func _ready() -> void:
 	_time = randf() * 10.0
 	_phase = randf() * TAU
 	process_priority = 100          # luut päivitetään, kun peli on ensin kääntänyt nivelet
-	var gear := MeshKit.webbing(Color(0.185, 0.18, 0.13))
-	var pack := MeshKit.webbing(Color(0.145, 0.145, 0.105))
 	var black := MeshKit.mat(Color(0.03, 0.03, 0.03), 0.75)
 	var strap := MeshKit.fabric(Color(0.09, 0.09, 0.07), 9.0)
 	_build_model()
-	_build_torso(gear, pack, strap)
+	_build_torso()
 	_build_head(black, strap)
 	for i in 2:
 		_build_arm(i)
@@ -105,6 +105,12 @@ static func _material(id: String) -> Material:
 			m.albedo_texture = preload("res://models/soldier_camo.png")
 		"camogear": m = MeshKit.fabric(Color(0.215, 0.215, 0.145), 7.0)
 		"strap": m = MeshKit.fabric(Color(0.200, 0.190, 0.130), 12.0)
+		"container": m = MeshKit.fabric(Color(0.205, 0.205, 0.135), 9.0)
+		"ruck": m = MeshKit.fabric(Color(0.265, 0.245, 0.165), 7.0)
+		"tape": m = MeshKit.webbing(Color(0.300, 0.285, 0.190))
+		"rope": m = MeshKit.fabric(Color(0.42, 0.39, 0.28), 14.0)
+		"steel": m = MeshKit.mat(Color(0.50, 0.50, 0.46), 0.42, 0.35)
+		"handle": m = MeshKit.fabric(Color(0.52, 0.045, 0.03), 12.0)
 		"tan": m = MeshKit.worn_metal(Color(0.230, 0.215, 0.155), 0.65, 0.0, 6.0)
 		"hood": m = MeshKit.fabric(Color(0.115, 0.115, 0.090), 9.0)
 		"glove": m = MeshKit.fabric(Color(0.100, 0.100, 0.082), 14.0)
@@ -119,24 +125,15 @@ static func _material(id: String) -> Material:
 	return m
 
 
-func _build_torso(gear: Material, pack: Material, strap: Material) -> void:
+func _build_torso() -> void:
 	_spine = _joint(self, Vector3(0, 0.06, 0))
-	# Varjoreppu, varavarjo ylhäällä
-	_pouch(_spine, Vector3(0.36, 0.50, 0.16), pack, Vector3(0, 0.255, 0.225))
-	_pouch(_spine, Vector3(0.30, 0.20, 0.06), gear, Vector3(0, 0.365, 0.310))
-	_pouch(_spine, Vector3(0.30, 0.19, 0.06), gear, Vector3(0, 0.135, 0.310))
-	# Valjaat olkapäiden yli
-	for s in [-1.0, 1.0]:
-		var path := [Vector3(s * 0.158, 0.02, -0.130), Vector3(s * 0.155, 0.24, -0.150), Vector3(s * 0.140, 0.40, -0.138), Vector3(s * 0.128, 0.505, -0.060), Vector3(s * 0.125, 0.520, 0.030), Vector3(s * 0.125, 0.460, 0.180)]
-		for i in path.size() - 1:
-			MeshKit.rod(_spine, path[i], path[i + 1], 0.017, strap)
-			MeshKit.sphere(_spine, 0.017, strap, path[i + 1])
-	# Valotikku, josta ryhmä erottuu yöllä
-	MeshKit.capsule(_spine, 0.012, 0.11, MeshKit.glow_mat(Color(0.25, 1.0, 0.35), 2.0), Vector3(0.10, 0.50, 0.32), Vector3(0, 0, 90))
+	_ruck = _joint(self, RUCK_JOINT)
 
 
 func _build_head(black: Material, strap: Material) -> void:
 	_head = _joint(_spine, Vector3(0, 0.53, 0))
+	# Pieni valotikku kypärän takana, josta ryhmä erottuu yöllä
+	MeshKit.capsule(_head, 0.005, 0.042, MeshKit.glow_mat(Color(0.25, 1.0, 0.35), 1.3), Vector3(0, 0.155, 0.135), Vector3(0, 0, 90))
 	_mask = _joint(_head, Vector3(0, 0, -0.012))
 	_shape(_mask, "mask", [[0.128, 0, -0.106, 0.014, 0.018], [0.110, 0, -0.106, 0.042, 0.036], [0.080, 0, -0.103, 0.052, 0.046], [0.046, 0, -0.090, 0.040, 0.036], [0.034, 0, -0.084, 0.01, 0.01]], black, 16)
 	MeshKit.cylinder(_mask, 0.020, 0.022, 0.03, strap, Vector3(0, 0.080, -0.152), Vector3(90, 0, 0))
@@ -195,7 +192,7 @@ func _pivot(parent: Node3D, t: Transform3D) -> Node3D:
 
 ## Mikä nivel liikuttaa mitäkin luuta. Mallin luilla ei ole keskinäistä hierarkiaa.
 func _bind_bones() -> void:
-	var links := {hips = self, spine = _spine, head = _head}
+	var links := {hips = self, spine = _spine, head = _head, ruck = _ruck}
 	for i in 2:
 		var tag := "_l" if i == 0 else "_r"
 		links.merge({"arm" + tag: _arms[i], "fore" + tag: _fores[i], "hand" + tag: _hands[i], "leg" + tag: _legs[i], "shin" + tag: _shins[i], "foot" + tag: _feet[i]})
@@ -206,8 +203,11 @@ func _bind_bones() -> void:
 		_bones[_skeleton.find_bone(id)] = links[id]
 
 
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
 	if not is_visible_in_tree(): return
+	# Taakse heilahtava reisi työntää varustereppua edellään, muuten se roikkuu suorassa
+	var back := minf(0.0, minf(_legs[0].rotation.x, _legs[1].rotation.x))
+	_ruck.rotation.x = lerpf(_ruck.rotation.x, back * 0.75, 1.0 - exp(-dt * 14.0))
 	var inv := global_transform.affine_inverse()
 	for b in _bones:
 		_skeleton.set_bone_pose(b, inv * _bones[b].global_transform)
@@ -217,17 +217,6 @@ func _shape(parent: Node3D, id: String, sections: Array, material: Material, seg
 	if not _meshes.has(id):
 		_meshes[id] = MeshKit.organic(sections, seg, 5, power, wrinkle)
 	MeshKit.add(parent, _meshes[id], material)
-
-
-## Pehmeäreunainen tasku tai reppu.
-func _pouch(parent: Node3D, size: Vector3, material: Material, pos: Vector3) -> void:
-	var id := "pouch%s" % size
-	if not _meshes.has(id):
-		var h := size * 0.5
-		var r := minf(h.x, minf(h.y, h.z)) * 0.45
-		_meshes[id] = MeshKit.organic([[h.y, 0, 0, h.x - r, h.z - r], [h.y - r * 0.3, 0, 0, h.x - r * 0.3, h.z - r * 0.3], [h.y - r, 0, 0, h.x, h.z],
-				[-h.y + r, 0, 0, h.x, h.z], [-h.y + r * 0.3, 0, 0, h.x - r * 0.3, h.z - r * 0.3], [-h.y, 0, 0, h.x - r, h.z - r]], 20, 2, 5.0)
-	MeshKit.add(parent, _meshes[id], material, pos)
 
 
 func _joint(parent: Node3D, pos: Vector3) -> Node3D:

@@ -37,9 +37,9 @@ const LIGHTS := {
 	night = {sun_side = -24.0, sun_height = 25.0, sun = Color(0.62, 0.74, 1.0), sun_energy = 0.20,
 		ambient = Color(0.30, 0.42, 0.66), ambient_energy = 0.13, zenith = Color(0.026, 0.042, 0.085), horizon = Color(0.13, 0.17, 0.25),
 		fog = 0.000040, mist = 0.00050, exposure = 1.25, night = 1.0, stars = 0.9, glow = 0.16, disc = 3.0,
-		cloud_lit = Color(0.36, 0.42, 0.54), cloud_shade = Color(0.075, 0.10, 0.16), lamp = Color(1.0, 0.20, 0.12), lamp_energy = 0.55},
+		cloud_lit = Color(0.36, 0.42, 0.54), cloud_shade = Color(0.075, 0.10, 0.16), lamp = Color(1.0, 0.34, 0.24), lamp_energy = 0.85},
 	dawn = {sun_side = 15.0, sun_height = 8.0, sun = Color(1.0, 0.68, 0.40), sun_energy = 2.0,
 		ambient = Color(0.50, 0.58, 0.80), ambient_energy = 0.50, zenith = Color(0.20, 0.31, 0.50), horizon = Color(0.88, 0.71, 0.60),
 		fog = 0.000034, mist = 0.00075, exposure = 1.0, night = 0.35, stars = 0.0, glow = 0.55, disc = 14.0,
-		cloud_lit = Color(1.0, 0.83, 0.67), cloud_shade = Color(0.40, 0.44, 0.58), lamp = Color(1.0, 0.24, 0.14), lamp_energy = 0.5},
+		cloud_lit = Color(1.0, 0.83, 0.67), cloud_shade = Color(0.40, 0.44, 0.58), lamp = Color(1.0, 0.38, 0.26), lamp_energy = 0.8},
 }

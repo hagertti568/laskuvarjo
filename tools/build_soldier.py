@@ -15,11 +15,13 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import dijkstra
+from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.spatial import cKDTree
 
 KIT, HUMAN, OUT = sys.argv[1:4]
 ARM_TILT = math.radians(35)      # kädet lepoasennossa viistosti alas
 HIPS, SPINE, HEAD = 0.95, 1.01, 1.54
+RUCK = np.array([0.0, 0.97, 0.15])
 SHOULDER, UPPER, FORE = np.array([0.205, 1.445, 0.0]), 0.29, 0.25
 HIP, KNEE, ANKLE = np.array([0.095, 0.92, 0.0]), 0.50, 0.08
 
@@ -207,7 +209,23 @@ def uniform(v, t):
     leg = v[:, 1] < 0.80
     v[leg, 0] = np.sign(v[leg, 0]) * np.maximum(np.abs(v[leg, 0]), 0.006)
     x = v[t, 0]
-    return v, t[~((x.min(1) < 0) & (x.max(1) > 0) & leg[t].all(1))]
+    t = t[~((x.min(1) < 0) & (x.max(1) > 0) & leg[t].all(1))]
+    # Irtopalat pois ja leikkausreiät umpeen
+    group = connected_components(coo_matrix((np.ones(len(t) * 2), (t[:, [0, 1]].ravel(), t[:, [1, 2]].ravel())), (len(v),) * 2), False)[1]
+    v, t = drop(v, t, np.bincount(group[t[:, 0]], minlength=group.max() + 1)[group] < 400)
+    bm = bmesh.new()
+    vs = [bm.verts.new(p) for p in v]
+    for a in t:
+        try:
+            bm.faces.new([vs[i] for i in a])
+        except ValueError:
+            pass
+    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    bm.verts.index_update()
+    v, t = np.array([p.co[:] for p in bm.verts]), np.array([[p.index for p in f.verts] for f in bm.faces])
+    bm.free()
+    return v, t
 
 
 def head_mesh(v, t):
@@ -365,6 +383,270 @@ def glove(kit):
     return parts, joints, weights
 
 
+# --- Laskuvarjoreppu ja valjaat ---------------------------------------------
+
+def outline(x, y, corners):
+    """Etäisyys monikulmion reunaan, sisällä positiivinen."""
+    c = np.array(corners, float)
+    best, inside = np.full(x.shape, 9.0), np.zeros(x.shape, bool)
+    for a, b in zip(c, np.roll(c, -1, 0)):
+        e = b - a
+        k = np.clip(((x - a[0]) * e[0] + (y - a[1]) * e[1]) / (e @ e), 0, 1)
+        best = np.minimum(best, np.hypot(x - a[0] - k * e[0], y - a[1] - k * e[1]))
+        if a[1] != b[1]:
+            inside ^= ((a[1] > y) != (b[1] > y)) & (x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0])
+    return np.where(inside, best, -best)
+
+
+def shell(half_width, y0, y1, depth, front, power, layers, material, step=0.0052, folds=0.0025):
+    """Selkää vasten istuva reppu. depth(y) = paksuus, front(y) = selän pinta.
+    layers: läpät alimmasta ylimpään [(monikulmio, paksuus, reunanauhan leveys)]."""
+    def surface(X, Y):
+        edge = np.clip(np.minimum(Y - y0, y1 - Y) / 0.045, 0, 1)
+        round_y = np.sqrt(np.maximum(1 - (1 - edge) ** 2, 0))
+        A = np.clip(X / (half_width(Y) * (0.82 + 0.18 * round_y)), -1, 1)
+        round_x = np.maximum(1 - np.abs(A) ** power, 0) ** (1 / 2.4)
+        lift = np.zeros(X.shape)
+        for corners, h, _ in layers:
+            d = outline(X, Y, corners)
+            lift += h * smooth(-0.002, 0.004, d) - 0.0035 * np.exp(-((d + 0.004) / 0.005) ** 2)   # kangas painuu läpän reunan alla
+        # Kankaan rypyt
+        q = np.stack([X * 16, Y * 26, 0 * X], -1).reshape(-1, 3)
+        r = (1 - np.abs(2 * noise(q + 1.5 * noise(q * 0.6)[:, None]) - 1)).reshape(X.shape)
+        lift += folds * (r ** 2 - 0.4)
+        return front(Y) + depth(Y) * round_x * (0.25 + 0.75 * round_y), lift * round_x * round_y
+
+    a = np.linspace(-1, 1, 60)
+    a = np.sign(a) * (1 - (1 - np.abs(a)) ** 1.5)             # tiheämpi verkko reunoissa
+    Y, A = np.meshgrid(np.linspace(y1, y0, int((y1 - y0) / step) + 1), a, indexing="ij")
+    edge = np.clip(np.minimum(Y - y0, y1 - Y) / 0.045, 0, 1)
+    X = A * half_width(Y) * (0.82 + 0.18 * np.sqrt(np.maximum(1 - (1 - edge) ** 2, 0)))
+    Z, lift = surface(X, Y)
+    v, t = grid(np.stack([X, Y, Z], -1), True)
+    n = normals(v, t)
+    if n[:, 2].sum() < 0:
+        t, n = t[:, ::-1], -n
+    v = v + n * lift.ravel()[:, None]
+    # Selkäpuoli umpeen
+    rim = v.copy()
+    rim[:, 2] = front(rim[:, 1]) - 0.012
+    parts = [(v, t, material), (*reduce(rim, t[:, ::-1], 300), material)]
+    # Reunanauhat läppien reunoille, mutta ei päällä olevan läpän alle
+    for k, (corners, _, width) in enumerate(layers):
+        c = np.array(corners, float)
+        mid = c.mean(0)
+        c = mid + (c - mid) * (1 - 0.5 * width / np.linalg.norm(c - mid, axis=1, keepdims=True))
+        path = curve(np.concatenate([(c[-1:] + c[:1]) / 2, c, (c[-1:] + c[:1]) / 2]), 0.006)
+        x, y = path[:, 0], path[:, 1]
+        show = (np.abs(x) < half_width(y) * 0.95) & (y > y0 + 0.012) & (y < y1 - 0.012)
+        for later, _, _ in layers[k + 1:]:
+            show &= outline(x, y, later) < 0.003
+        z, up = surface(x, y)
+        e = 0.002
+        slope = lambda dx, dy: (surface(x + dx, y + dy)[0] - surface(x - dx, y - dy)[0]) / (2 * e)
+        out = np.stack([-slope(e, 0), -slope(0, e), 1 + 0 * x], 1)
+        out /= np.linalg.norm(out, axis=1, keepdims=True)
+        p = np.stack([x, y, z], 1) + out * (up + 0.0008)[:, None]
+        cuts = np.where(np.diff(np.r_[False, show, False].astype(int)))[0].reshape(-1, 2)
+        for i, j in cuts:
+            if j - i >= 4:
+                parts.append((*ribbon(p[i:j], out[i:j], width, 0.0018), "tape"))
+    return parts
+
+
+def ribbon(points, normal, width=0.044, thick=0.0035):
+    """Litteä vyönauha pisteiden kautta. normal = ulospäin osoittava suunta joka pisteessä."""
+    p, n = np.asarray(points, float), np.asarray(normal, float)
+    along = np.gradient(p, axis=0)
+    along /= np.linalg.norm(along, axis=1, keepdims=True)
+    side = np.cross(along, n)
+    side /= np.linalg.norm(side, axis=1, keepdims=True)
+    n = np.cross(side, along)
+    w = width / 2
+    ring = [(-w, 0), (-w * 0.92, thick), (w * 0.92, thick), (w, 0), (w, -thick), (-w, -thick), (-w, 0)]
+    v, t = grid(np.stack([p + side * a + n * b for a, b in ring], 1))
+    f = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
+    row = np.minimum(t.min(1) // len(ring), len(p) - 1)
+    if ((v[t].mean(1) - p[row]) * f).sum() < 0:
+        t = t[:, ::-1]
+    return v, t
+
+
+def curve(points, step=0.012):
+    """Pehmeä käyrä pisteiden kautta tasavälein."""
+    p = np.asarray(points, float)
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    u = np.linspace(0, s[-1], max(6, int(s[-1] / step)))
+    q = np.stack([np.interp(u, s, p[:, k]) for k in range(p.shape[1])], 1)
+    for _ in range(8):
+        q[1:-1] = 0.5 * q[1:-1] + 0.25 * (q[:-2] + q[2:])
+    return q
+
+
+def on_body(tree, points, normal, gap=0.004):
+    """Painaa nauhan vartalon pintaa vasten ulkoa päin."""
+    p = np.array(points, float)
+    lift = np.full(len(p), np.nan)
+    for i in range(len(p)):
+        h = tree.ray_cast(Vector(p[i] + normal[i] * 0.20), Vector(-normal[i]), 0.34)
+        if h[0]:
+            lift[i] = 0.20 - h[3] + gap
+    ok = np.isfinite(lift)
+    lift = np.interp(np.arange(len(p)), np.where(ok)[0], lift[ok])
+    # Kireä nauha ei painu koloihin
+    taut = lift.copy()
+    for _ in range(12):
+        taut[1:-1] = np.maximum(lift[1:-1], 0.5 * (taut[:-2] + taut[2:]))
+    return p + normal * taut[:, None]
+
+
+def tube(points, r, sides=6):
+    """Pyöreä lanka tai rengas pisteiden kautta."""
+    p = np.asarray(points, float)
+    a = np.gradient(p, axis=0)
+    if np.allclose(p[0], p[-1]):
+        a[0] = a[-1] = p[1] - p[-2]
+    a /= np.linalg.norm(a, axis=1, keepdims=True)
+    ref = np.array([0.0, 0, 1]) if np.abs(a[:, 2]).max() < 0.95 else np.array([0.3, 1.0, 0.1])
+    x = np.cross(a, ref)
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    y = np.cross(a, x)
+    k = np.linspace(0, 2 * np.pi, sides + 1)
+    return grid(p[:, None] + r * (np.cos(k)[None, :, None] * x[:, None] + np.sin(k)[None, :, None] * y[:, None]), True)
+
+
+def ring(centre, rx, ry, r, tilt=np.eye(3), corner=1.0, seg=20):
+    """Rengas tai pyöristetty nelikulmio xy-tasossa."""
+    k = np.linspace(0, 2 * np.pi, seg + 1)
+    c, s = np.cos(k), np.sin(k)
+    p = np.stack([np.sign(c) * np.abs(c) ** corner * rx, np.sign(s) * np.abs(s) ** corner * ry, 0 * k], 1)
+    p[-1] = p[0]
+    return tube(p @ tilt.T + centre, r)
+
+
+def buckle(centre, size, tilt=np.eye(3)):
+    """Kitkasolki: kehys ja poikkitanko."""
+    x, y = size
+    bar = np.array([[-x, 0, 0], [0, 0, 0.002], [x, 0, 0]]) @ tilt.T + centre
+    return [(*ring(centre, x, y, 0.0042, tilt, 0.35), "steel"), (*tube(bar, 0.0036), "steel")]
+
+
+def container():
+    """Matala varjoreppu: varavarjo ylhäällä, päävarjo alhaalla, läpät ja reunanauhat."""
+    back = lambda y: np.interp(y, [0.95, 1.05, 1.15, 1.30, 1.42, 1.52], [0.128, 0.122, 0.130, 0.140, 0.128, 0.098])
+    depth = lambda y: np.interp(y, [0.97, 1.02, 1.10, 1.17, 1.225, 1.265, 1.33, 1.42, 1.50, 1.53], [0.085, 0.118, 0.142, 0.138, 0.112, 0.108, 0.124, 0.120, 0.092, 0.075])
+    wide = lambda y: np.interp(y, [0.97, 1.10, 1.24, 1.38, 1.53], [0.158, 0.166, 0.160, 0.172, 0.150])
+    layers = [
+        # Päävarjon läpät: alhaalta, sivuilta ja ylhäältä
+        ([(-0.13, 0.96), (0.13, 0.96), (0.075, 1.13), (-0.075, 1.13)], 0.003, 0.012),
+        ([(-0.20, 0.99), (-0.115, 1.00), (0.012, 1.085), (0.012, 1.135), (-0.12, 1.225), (-0.20, 1.225)], 0.003, 0.012),
+        ([(0.20, 0.99), (0.115, 1.00), (-0.012, 1.085), (-0.012, 1.135), (0.12, 1.225), (0.20, 1.225)], 0.003, 0.012),
+        # Varavarjon läpät
+        ([(-0.20, 1.265), (-0.10, 1.262), (0.012, 1.345), (0.012, 1.395), (-0.11, 1.505), (-0.20, 1.505)], 0.003, 0.012),
+        ([(0.20, 1.265), (0.10, 1.262), (-0.012, 1.345), (-0.012, 1.395), (0.11, 1.505), (0.20, 1.505)], 0.003, 0.012),
+        # Sokkien suojaläpät: varavarjon läppä jatkuu niskasta, päävarjon läppä repun keskeltä
+        ([(-0.085, 1.56), (0.085, 1.56), (0.062, 1.36), (0.040, 1.325), (-0.040, 1.325), (-0.062, 1.36)], 0.005, 0.012),
+        ([(-0.070, 1.262), (0.070, 1.262), (0.052, 1.10), (0.032, 1.070), (-0.032, 1.070), (-0.052, 1.10)], 0.005, 0.012),
+    ]
+    parts = shell(wide, 0.97, 1.53, depth, back, 3.6, layers, "container")
+    surface = lambda y: back(y) + depth(y)
+    # Varavarjon ja päävarjon välissä kulkeva poikkinauha ja sen soljet
+    for s in (-1, 1):
+        x = np.linspace(0.165, 0.078, 8) * s
+        z = back(1.243) + depth(1.243) * (1 - np.abs(x / 0.162).clip(0, 1) ** 3.6) ** (1 / 2.4) + 0.004
+        parts.append((*ribbon(np.stack([x, 0 * x + 1.243, z], 1), np.tile([0, 0, 1.0], (8, 1)), 0.026), "tape"))
+    # Läppien kielekkeet
+    for y in (1.348, 1.092):
+        p = np.array([[0, y + 0.014, surface(y + 0.014) + 0.010], [0, y - 0.010, surface(y - 0.010) + 0.011], [0, y - 0.034, surface(y - 0.034) + 0.009]])
+        parts.append((*ribbon(curve(p, 0.006), np.tile([0, 0, 1.0], (len(curve(p, 0.006)), 1)), 0.030, 0.003), "tape"))
+    return parts
+
+
+def ruck():
+    """Varustereppu, joka roikkuu varjorepun alla kahdesta hihnasta. Selkää vasten oleva puoli on suora."""
+    front = lambda y: np.interp(y, [0.56, 0.75, 0.93], [0.112, 0.122, 0.138])
+    depth = lambda y: np.interp(y, [0.56, 0.62, 0.72, 0.84, 0.925], [0.105, 0.140, 0.152, 0.140, 0.095])
+    wide = lambda y: np.interp(y, [0.56, 0.68, 0.84, 0.925], [0.145, 0.160, 0.158, 0.135])
+    layers = [
+        ([(-0.20, 0.55), (0.20, 0.55), (0.20, 0.690), (-0.20, 0.690)], 0.006, 0.014),
+        ([(-0.115, 0.715), (0.115, 0.715), (0.110, 0.860), (-0.110, 0.860)], 0.012, 0.012),
+    ]
+    parts = shell(wide, 0.56, 0.925, depth, front, 4.0, layers, "ruck", 0.0062, 0.006)
+    surface = lambda x, y: front(y) + depth(y) * np.maximum(1 - np.abs(x / wide(y)).clip(0, 1) ** 4.0, 0) ** (1 / 2.4)
+    for x in (-0.082, 0.082):
+        # Kompressiohihna repun ympäri ja ripustus varjorepun alareunaan
+        y = np.linspace(0.572, 0.912, 26)
+        p = np.stack([0 * y + x, y, surface(x, y) + 0.015], 1)
+        hang = np.array([[x, 0.945, 0.225], [x, 0.985, 0.205], [x, 1.02, 0.195]])
+        p = curve(np.concatenate([p, hang]), 0.012)
+        n = np.cross(np.tile([1.0, 0, 0], (len(p), 1)), np.gradient(p, axis=0))
+        parts.append((*ribbon(p, n * np.sign(n[len(n) // 2, 2]), 0.028), "tape"))
+        parts += buckle(np.array([x, 0.700, surface(x, 0.700) + 0.022]), (0.019, 0.013))
+        parts += buckle(np.array([x, 0.945, 0.232]), (0.019, 0.013), rot("X", -35))
+    # Laskuköysi nipussa repun kyljessä
+    k = np.linspace(0, 2 * np.pi * 7, 150)
+    loops = np.stack([0.164 + 0.012 * np.cos(k), 0.80 + 0.055 * np.sin(k), 0.175 + 0.0035 * k / (2 * np.pi) * 2], 1)
+    parts.append((*tube(loops, 0.0035, 5), "rope"))
+    return parts
+
+
+def harness(tree):
+    """Valjaat: olkahihnat, rintahihna ja reisihihnat metallisolkineen. Palauttaa osat ilman painoja."""
+    parts = []
+    M = [-1, 1, 1]
+    # Olkahihna reiden edestä rinnan ja olkapään yli selkään
+    path = curve(np.array([[0.118, 0.865, -0.1], [0.140, 0.95, -0.1], [0.152, 1.08, -0.1], [0.156, 1.22, -0.1], [0.146, 1.36, -0.1], [0.130, 1.455, -0.07], [0.122, 1.50, 0.0], [0.118, 1.485, 0.06], [0.116, 1.44, 0.11], [0.116, 1.38, 0.13]]))
+    up = smooth(1.40, 1.50, path[:, 1])
+    ang = np.where(path[:, 2] < 0.01, up * 80, 80 + 90 * smooth(0.0, 0.10, path[:, 2]))
+    n = np.stack([0 * ang, np.sin(np.radians(ang)), -np.cos(np.radians(ang))], 1)
+    main = on_body(tree, path, n, 0.006)
+    for _ in range(3):
+        main[1:-1] = 0.5 * main[1:-1] + 0.25 * (main[:-2] + main[2:])
+    at = lambda y: main[np.where(main[:, 2] < 0.0)[0]][np.abs(main[main[:, 2] < 0.0][:, 1] - y).argmin()]
+    # Rintahihna
+    c = at(1.325)
+    x = np.linspace(-c[0], c[0], 26)
+    chest = np.stack([x, 0 * x + c[1], 0 * x - 0.1], 1)
+    chest = on_body(tree, chest, np.tile([0, 0, -1.0], (26, 1)), 0.009)
+    parts.append((*ribbon(chest, np.tile([0, 0, -1.0], (26, 1)), 0.036), "tape"))
+    parts += buckle(chest[8] + [0, 0, -0.008], (0.017, 0.024))
+    for side in (1, -1):
+        k = np.array([side, 1, 1.0])
+        parts.append((*ribbon(main * k, n * k, 0.046), "tape"))
+        front = lambda y, d=0.008: at(y) * k + [0, 0, -d]
+        # Kolmen renkaan irrotin olkapään edessä
+        lean = rot("X", 28)
+        for y, r in ((1.405, 0.022), (1.428, 0.015), (1.446, 0.010)):
+            parts.append((*ring(front(y, 0.009), r, r, 0.0036, lean, 1.0, 22), "steel"))
+        parts += buckle(front(1.045, 0.006), (0.027, 0.018))
+        # Reisihihna
+        a = np.linspace(0, 2 * np.pi, 44)
+        out = np.stack([np.cos(a), 0 * a, np.sin(a)], 1)
+        mid = np.stack([0.103 + 0 * a, 0.845 + 0.032 * np.cos(a), 0.004 + 0 * a], 1)
+        loop = mid.copy()
+        for i in range(len(a)):
+            # Puvussa on sisä- ja ulkopinta: nauha tulee uloimman päälle, mutta ei toiseen reiteen asti
+            r = 0.0
+            while h := tree.ray_cast(Vector(mid[i] + out[i] * (r + 0.001)), Vector(out[i]), 0.125 - r)[3]:
+                r += h + 0.001
+            loop[i] = mid[i] + out[i] * ((r or 0.095) + 0.006)
+        loop[:, 0] = np.maximum(loop[:, 0], 0.012)
+        for _ in range(3):
+            q = 0.5 * loop[:-1] + 0.25 * (np.roll(loop[:-1], 1, 0) + np.roll(loop[:-1], -1, 0))
+            loop = np.concatenate([q, q[:1]])
+        parts.append((*ribbon(loop * k, out * k, 0.044), "tape"))
+        i = np.abs(a - math.radians(305)).argmin()
+        parts += buckle((loop[i] + out[i] * 0.007) * k, (0.018, 0.027), rot("Y", side * (90 - 305 + 180)))
+    # Laukaisukahva oikealla: metallinen D-kahva taskussaan. Varavarjon punainen kahva vasemmalla.
+    d = at(1.235) + [0.010, 0, -0.012]
+    parts.append((*ring(d, 0.021, 0.034, 0.0052, rot("Y", -12), 0.55), "steel"))
+    parts.append((*tube(curve([d + [0, 0.034, 0], at(1.30) + [0.004, 0, -0.008], at(1.375) + [0.010, 0, -0.006]], 0.01), 0.0040, 6), "steel"))
+    d = at(1.235) * M + [-0.014, 0, -0.016]
+    parts.append((*ring(d, 0.022, 0.034, 0.0085, rot("Y", 12), 0.5), "handle"))
+    parts.append((*tube(curve([d + [0, 0.034, 0], at(1.30) * M + [-0.004, 0, -0.008], at(1.375) * M + [-0.010, 0, -0.006]], 0.01), 0.0040, 6), "steel"))
+    return parts
+
+
 # --- Luuranko ja kokoaminen ------------------------------------------------
 
 BONES = {}
@@ -509,6 +791,7 @@ def export(models):
                 g = groups.setdefault(b, o.vertex_groups.get(b) or o.vertex_groups.new(name=b))
                 for i in np.where(w > 0.004)[0]:
                     g.add([int(start + i)], float(w[i]), "REPLACE")
+        me.validate()
         o.parent = arm
         o.modifiers.new("Skeleton", "ARMATURE").object = arm
         print(name, len(v), len(t), dict(zip(*np.unique(model.m, return_counts=True))))
@@ -555,6 +838,7 @@ def main():
     bone("hips", [0, HIPS, 0])
     bone("spine", [0, SPINE, 0])
     bone("head", [0, HEAD, 0])
+    bone("ruck", RUCK)
     parts, joints, finger_weights = glove(kit)
     M = np.array([-1, 1, 1])
     for side, tag in ((1, "r"), (-1, "l")):
@@ -589,7 +873,8 @@ def main():
     body.gear(pad, "shin_r")
     body.gear(flip_x(pad), "shin_l")
 
-    body.gear(place(kit.item("Cube,Cube.001,Cube.002,Cube.003,Cube.004", 12000), [0.222, 0.215, 0.183], [0, 1.297, 0.004]), "spine")
+    vest = place(kit.item("Cube,Cube.001,Cube.002,Cube.003,Cube.004", 12000), [0.222, 0.215, 0.183], [0, 1.297, 0.004])
+    body.gear(vest, "spine")
     mag = kit.item("556_mag_pouch_02_main,molle_loops_mgp02,556_mag_pouch_02_elastic,556_mag_pouch_02_poppers", 1500)
     for x in (-0.095, 0.0, 0.095):
         body.gear(place(mag, 0.178, [x, 1.185, -0.178]), "spine")
@@ -600,9 +885,28 @@ def main():
     body.gear(place(kit.item("med_pouch_main,molle_loops_mdp,med_pouch_cross,med_pouch_backing,med_pouch_zipper", 1800), 0.165, [-0.215, 0.955, 0.03], rot("Y", 90)), "hips")
     body.gear(place(kit.item("util_pouch_main,molle_loops_utp,zipper_utp", 1500), 0.150, [0.212, 0.965, 0.055], rot("Y", -90)), "hips")
     body.gear(place(kit.item("holster_main,backplate", 1200), 0.20, [0.205, 0.80, -0.02], rot("Y", -90)), "leg_r")
-    ruck = kit.item("hydo_pouch_main,molle_loops_hdp,hydo_pouch_buckles", 2600)
-    for x in (-0.092, 0.092):
-        body.gear(place(ruck, [0.195, 0.235, 0.25], [x, 0.73, 0.165], rot("Y", 180)), "hips")
+    body.gear(container(), "spine")
+    for v, t, m in ruck():
+        # Ripustushihnojen yläpäät seuraavat varjoreppua, jotta ne eivät irtoa, kun selkä taipuu
+        k = smooth(0.93, 1.0, v[:, 1]) if m == "tape" else np.zeros(len(v))
+        body.add(v, t, m, {"ruck": 1 - k, "spine": k})
+    # Valjaat painetaan puvun ja liivin pintaan, ja ne taipuvat samoilla painoilla kuin puku alla
+    under = [cloth] + [(v, t) for v, t, _ in vest]
+    first = np.cumsum([0] + [len(v) for v, _ in under])
+    tree = BVHTree.FromPolygons(np.concatenate([v for v, _ in under]).tolist(), np.concatenate([t + k for (_, t), k in zip(under, first)]).tolist())
+    skin, near = uniform_weights(*cloth), cKDTree(cloth[0])
+    for v, t, m in harness(tree):
+        i = near.query(v)[1]
+        if v[:, 1].min() > 1.0:
+            body.add(v, t, m, "spine")
+        elif m == "steel":
+            j = near.query(v.mean(0))[1]
+            body.add(v, t, m, {k: np.full(len(v), w[j]) for k, w in skin.items()})
+        else:
+            on_vest = smooth(1.02, 1.12, v[:, 1])
+            w = {k: x[i] * (1 - on_vest) for k, x in skin.items()}
+            w["spine"] = w["spine"] + on_vest
+            body.add(v, t, m, w)
     # Ranteisiin kello ja GPS, näyttö kämmenselän puolelle
     for names, budget, size, tag, bone_side in (("watch_strap,watch_body,watch_face,watch_screen", 800, 0.27, "r", 1), ("gps_outer,gps_screen,gps_inner,gps_bottom,gps_wriststrap", 1500, 0.29, "l", -1)):
         b = BONES["fore_" + tag][1]

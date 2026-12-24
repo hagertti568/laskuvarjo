@@ -18,6 +18,7 @@ static var _materials := {}
 var _door: Node3D
 var _props: Array[Node3D] = []
 var _lamps: Array[OmniLight3D] = []
+var fill: OmniLight3D            ## Heikko valo kameran vieressä, jotta hyppääjien varusteet erottuvat
 var _signal: OmniLight3D
 var _daylight: OmniLight3D
 var _daylight_energy := 1.0
@@ -52,6 +53,8 @@ func set_lamps(color: Color, energy: float, sky: Color, sky_energy: float) -> vo
 	_daylight.light_color = sky
 	_daylight_energy = sky_energy
 	_material("Lamp").emission = color
+	fill.light_color = color.lerp(Color(1.0, 0.86, 0.72), 0.45)
+	fill.light_energy = 0.55
 	for l in _lamps:
 		l.light_color = color
 		l.light_energy = energy * 2.0
@@ -156,6 +159,11 @@ func _build_cabin() -> void:
 		l.omni_attenuation = 1.3
 		add_child(l)
 		_lamps.append(l)
+	fill = OmniLight3D.new()
+	fill.omni_range = 5.5
+	fill.omni_attenuation = 0.8
+	fill.light_specular = 0.25
+	add_child(fill)
 	_daylight = OmniLight3D.new()
 	_daylight.position = Vector3(0, 1.9, 9.6)
 	_daylight.omni_range = 13.0
